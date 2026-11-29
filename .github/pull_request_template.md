@@ -25,6 +25,7 @@ assumptions from requirements and observed facts; state unresolved user-visible 
 
 - Version and integration base: <head SHA and base SHA>
 - Environment: <toolchain, configuration, platform, and relevant fixtures>
+- Dependency freshness: <date and result of the last run, deps PR links, and retained pins with reasons>
 - Required checks: <command or CI job, result, and evidence for this version>
 - Full verify: <who ran it once, on which head and base, and the result; or pending for the lead>
 - Reproduction: <procedure/script, safe inputs or reconstruction, expected

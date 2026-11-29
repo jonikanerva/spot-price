@@ -319,8 +319,7 @@ on the blocking pool behind a semaphore of two.
   database. It does not replace `verify`.
 - **Tests that CI does not run:** there is no CI. Every required test runs
   locally. `mise run verify` holds all of them except
-  `scripts/db-service-test.sh` and the syntax check of the scripts; only
-  `mise run light` runs these two. A change to `scripts/` needs
+  the syntax check of the scripts; only `mise run light` runs it. A change to `scripts/` needs
   `mise run light` and one database task outside the sandbox, for example
   `mise run sqlx:check`. A change to a query, a migration, a store, an HTTP route,
   the forecast, or the offline tools also needs `mise run test` before

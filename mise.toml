@@ -116,10 +116,11 @@ env = { SQLX_OFFLINE = "true" }
 run = "cargo build --release --locked --package spot-price-server"
 
 [tasks.test]
-description = "The lock test of scripts/db.sh, then nextest and the doc tests against a new test server"
+description = "The lock test and the service test of scripts/db.sh, then nextest and the doc tests against a new test server"
 env = { SQLX_OFFLINE = "true" }
 run = [
   "scripts/db-lock-test.sh",
+  "scripts/db-service-test.sh",
   "scripts/db.sh with-test-db -- sh -c 'cargo nextest run --workspace --locked --no-tests=fail && cargo test --doc --workspace --locked'",
 ]
 
