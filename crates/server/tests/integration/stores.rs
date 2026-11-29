@@ -586,7 +586,7 @@ pub fn daily(
 ) -> WeatherDailyRecord {
     let at = |time: jiff::civil::Time| {
         date.to_datetime(time)
-            .to_zoned(jiff::tz::TimeZone::UTC)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
             .unwrap()
             .timestamp()
     };

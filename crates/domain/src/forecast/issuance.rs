@@ -42,7 +42,7 @@ pub fn publication_horizon(
     issued_at: Timestamp,
     delivery_zone: &TimeZone,
 ) -> Result<Timestamp, ForecastError> {
-    let utc = issued_at.to_zoned(TimeZone::UTC);
+    let utc = issued_at.to_zoned_datetime(TimeZone::UTC);
     let published_day = if i64::from(utc.hour()) >= PUBLICATION_HOUR_UTC {
         next_calendar_day(utc.date()).map_err(|_| ForecastError::OutOfRange)?
     } else {

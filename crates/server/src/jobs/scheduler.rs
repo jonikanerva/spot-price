@@ -91,7 +91,7 @@ impl Schedule {
     /// The first schedule time after `after`.
     #[must_use]
     pub fn next_after(&self, after: Timestamp) -> Option<Timestamp> {
-        let zoned = after.to_zoned(self.zone.clone());
+        let zoned = after.to_zoned_datetime(self.zone.clone());
         self.cron
             .find_next_occurrence(&zoned, false)
             .ok()

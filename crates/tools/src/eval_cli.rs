@@ -170,7 +170,7 @@ pub fn parse_cost(raw: &str) -> Result<CostBasis, ToolError> {
 fn utc_midnight(flag: &str, raw: &str) -> Result<i64, ToolError> {
     raw.parse::<Date>()
         .ok()
-        .and_then(|d| d.to_zoned(TimeZone::UTC).ok())
+        .and_then(|d| d.to_zoned_datetime(TimeZone::UTC).ok())
         .map(|z| z.timestamp().as_millisecond())
         .ok_or_else(|| argument(format!("{flag} expects YYYY-MM-DD dates, got \"{raw}\"")))
 }

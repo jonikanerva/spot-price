@@ -49,7 +49,9 @@ mod shape_profile {
     /// The local hour of `at` in Europe/Oslo plus a day tag, so that a test
     /// can read which local day and hour a profile price came from.
     fn tagged(at: i64) -> f64 {
-        let zoned = Timestamp::from_millisecond(at).unwrap().to_zoned(oslo());
+        let zoned = Timestamp::from_millisecond(at)
+            .unwrap()
+            .to_zoned_datetime(oslo());
         int(i64::from(zoned.day())) * 100.0 + int(i64::from(zoned.hour()))
     }
 
@@ -201,7 +203,9 @@ mod shape_profile {
         let zone = oslo();
         // Last week had a peak at 18 local; the latest day had it at 08.
         let spot = prices("2026-05-01T00:00:00Z", "2026-06-10T22:00:00Z", |at| {
-            let local = Timestamp::from_millisecond(at).unwrap().to_zoned(oslo());
+            let local = Timestamp::from_millisecond(at)
+                .unwrap()
+                .to_zoned_datetime(oslo());
             let peak_hour = if local.date() == "2026-06-10".parse().unwrap() {
                 8
             } else {
@@ -217,7 +221,7 @@ mod shape_profile {
                 .iter()
                 .max_by(|a, b| a.1.total_cmp(b.1))
                 .unwrap();
-            key.timestamp().unwrap().to_zoned(oslo()).hour()
+            key.timestamp().unwrap().to_zoned_datetime(oslo()).hour()
         };
         assert_eq!(peak(ShapeProfile::PreviousPublishedDay(&zone)), 8);
         assert_eq!(
@@ -257,7 +261,9 @@ mod shape_profile {
         let mut out = QuarterMap::new();
         let mut at = start - 30 * DAY_MS;
         while at < start {
-            let local = Timestamp::from_millisecond(at).unwrap().to_zoned(oslo());
+            let local = Timestamp::from_millisecond(at)
+                .unwrap()
+                .to_zoned_datetime(oslo());
             let days_back = i64::from(local.date().until(date).unwrap().get_days());
             let week = if days_back % 7 == 0 {
                 days_back / 7
@@ -289,7 +295,9 @@ mod shape_profile {
     }
 
     fn local_hour(key: QuarterStart) -> f64 {
-        int(i64::from(key.timestamp().unwrap().to_zoned(oslo()).hour()))
+        int(i64::from(
+            key.timestamp().unwrap().to_zoned_datetime(oslo()).hour(),
+        ))
     }
 
     fn assert_close(got: f64, want: f64, what: &str) {

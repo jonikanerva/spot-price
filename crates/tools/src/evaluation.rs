@@ -278,7 +278,7 @@ fn household_zone() -> Result<TimeZone, HouseholdTimeZone> {
 }
 
 fn date_in(ms: i64, zone: &TimeZone) -> Result<Date, OutOfRange> {
-    Ok(instant(ms)?.to_zoned(zone.clone()).date())
+    Ok(instant(ms)?.to_zoned_datetime(zone.clone()).date())
 }
 
 fn days_between(from: Date, to: Date) -> Result<i64, OutOfRange> {
@@ -494,7 +494,7 @@ impl Run<'_> {
             let next_midnight = midnight_of(next)?;
             let noon = |d: Date| -> Result<i64, OutOfRange> {
                 d.at(ACROSS_DAY_HOUR, 0, 0, 0)
-                    .to_zoned(zone.clone())
+                    .to_zoned_datetime(zone.clone())
                     .map(|z| z.timestamp().as_millisecond())
                     .map_err(|_| OutOfRange)
             };
