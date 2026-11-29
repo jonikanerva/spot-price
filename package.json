@@ -4,13 +4,13 @@
   "private": true,
   "description": "Development tools of the spot-price Rust service: Playwright journeys and Prettier",
   "type": "module",
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "pnpm@12.23.0",
   "engines": {
     "node": ">=26.13.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "prettier": "^3.10.1",
     "typescript": "^7.0.2"
   }

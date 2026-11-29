@@ -97,7 +97,7 @@ STACK.md  VISION.md  DOCTRINE.md  CLAUDE.md
 
 ## 1. Language & Runtime
 
-- **Language:** Rust 1.100.0, edition 2024, pinned in `rust-toolchain.toml`
+- **Language:** Rust 1.100.1, edition 2024, pinned in `rust-toolchain.toml`
   with rustfmt and Clippy. `rust-version = "1.100"` in the workspace; the
   server crate repeats it (§15, Railpack).
 - **Runtime:** a native Linux binary in the Railpack runtime image. A local
@@ -123,7 +123,7 @@ Install the Apple `container` tool 1.0.0 or later and run `container system
 start` once. The Mac has no PostgreSQL install: every local server runs in an
 Apple container (§3). `rust-toolchain.toml` owns the Rust version.
 `SPOT_PRICE_PG_IMAGE` in `mise.toml` owns the PostgreSQL image. `mise.toml`
-owns the other tools: Node, pnpm, sqlx-cli 0.9.0,
+owns the other tools: Node, pnpm, sqlx-cli 0.9.1,
 cargo-deny, cargo-nextest, cargo-shear, and Gitleaks.
 
 ---
@@ -617,7 +617,7 @@ Exact versions are pinned in `Cargo.toml`. The lead approved the set on
 | thiserror                    | 2.0.21             | Error enums with fixed text                                                                                  |
 | jiff / jiff-sqlx             | 0.2.46 / 0.2.2     | Time values with the bundled tzdb, and their SQLx encoding                                                   |
 | croner                       | 4.0.3              | Cron schedules with Jiff types                                                                               |
-| sqlx                         | 0.9.0              | PostgreSQL, checked macros, migrations, `#[sqlx::test]`, TLS (rustls, aws-lc-rs)                             |
+| sqlx                         | 0.9.1              | PostgreSQL, checked macros, migrations, `#[sqlx::test]`, TLS (rustls, aws-lc-rs)                             |
 | log                          | 0.4.35             | The level type of the SQLx statement log settings; already in the graph                                      |
 | reqwest                      | 0.13.5             | Upstream requests; rustls, gzip                                                                              |
 | futures-util                 | 0.3.34             | `catch_unwind` for jobs; already in the graph                                                                |
@@ -626,7 +626,7 @@ Exact versions are pinned in `Cargo.toml`. The lead approved the set on
 | scrypt                       | 0.12.0             | Better Auth password hashes (N=16384, r=16, p=1, 64 bytes)                                                   |
 | unicode-normalization        | 0.1.26             | NFKC of a password, like `String.prototype.normalize`                                                        |
 | subtle                       | 2.6.1              | Constant-time comparison of a password hash                                                                  |
-| sha2                         | 0.11.1             | SHA-256 of a stored session token                                                                            |
+| sha2                         | 0.11.2             | SHA-256 of a stored session token                                                                            |
 | getrandom                    | 0.4.3              | Random tokens, API keys, ids, and salts                                                                      |
 | @playwright/test (dev, Node) | see `package.json` | Browser journeys                                                                                             |
 | prettier (dev, Node)         | see `package.json` | Format check of Markdown, JSON, YAML, and e2e TypeScript                                                     |
@@ -797,7 +797,7 @@ without a pointer.
 ## 12. Best practices source
 
 - [Axum 0.8](https://docs.rs/axum/0.8.9/), [tower-http 0.7](https://docs.rs/tower-http/0.7.1/), [Tokio shutdown](https://tokio.rs/tokio/topics/shutdown)
-- [SQLx 0.9](https://docs.rs/sqlx/0.9.0/), [jiff-sqlx](https://docs.rs/jiff-sqlx/0.2.2/), [PostgreSQL 18](https://www.postgresql.org/docs/18/)
+- [SQLx 0.9](https://docs.rs/sqlx/0.9.1/), [jiff-sqlx](https://docs.rs/jiff-sqlx/0.2.2/), [PostgreSQL 18](https://www.postgresql.org/docs/18/)
 - [Jiff](https://docs.rs/jiff/0.2.46/), [croner 4](https://docs.rs/croner/4.0.3/), [reqwest 0.13](https://docs.rs/reqwest/0.13.5/), [utoipa](https://docs.rs/utoipa/6.0.0/)
 - [scrypt](https://docs.rs/scrypt/0.12.0/), [ECMAScript Number::toString](https://tc39.es/ecma262/#sec-numeric-types-number-tostring)
 - Upstream contracts: Nord Pool Data Portal API, [Fingrid open data](https://data.fingrid.fi/), [OpenWeatherMap One Call 3.0](https://openweathermap.org/api/one-call-3)
@@ -861,7 +861,7 @@ reserves merge (`CLAUDE.md`).
 | Item          | Value                                                                                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Builder       | Railpack, Rust provider (`"provider": "rust"`: the root also has `package.json`)                                                                        |
-| Toolchain     | Rust 1.100.0 from `rust-toolchain.toml`                                                                                                                 |
+| Toolchain     | Rust 1.100.1 from `rust-toolchain.toml`                                                                                                                 |
 | Build         | One command: remove the old binary, `SQLX_OFFLINE=true cargo build --release --locked --package spot-price-server`, copy it to `bin/`                   |
 | Caches        | `cargo_registry`, `cargo_git`, `cargo_target` (`"type": "locked"`: one build at a time)                                                                 |
 | Image content | `bin/spot-price` only                                                                                                                                   |
@@ -956,7 +956,7 @@ info --show-plan .` after a change to a manifest or to `railpack.json`.
    - `BETTER_AUTH_URL` is exactly `https://spot.calmdonut.com`: no trailing
      slash, no path. The `Origin` check compares it byte for byte.
 
-3. Merge. Watch the build log: the Railpack version, Rust 1.100.0, the
+3. Merge. Watch the build log: the Railpack version, Rust 1.100.1, the
    offline build, `migrations are up to date`, and a passing healthcheck.
 4. Run the post-release checks.
 
@@ -1006,7 +1006,7 @@ and an API key.
   | PostgreSQL     | 18.7 on Neon (project `spot-price`, `aws-eu-central-1`, Free plan; read 2026-11-16); Neon applies the minor updates | Image `postgres:18.7` in an Apple container (`SPOT_PRICE_PG_IMAGE` in `mise.toml`) | Production: `neon projects get autumn-dream-98820540` (`pg_version`) or `SELECT version()`. Test: `mise run db:info`. |
   | Source builder | Railpack; Railway selects the version                                                                               | Not used                                                                           | The Railway build log                                                                                                 |
   | Runtime image  | Railpack runtime image; Railway selects the version                                                                 | Not used                                                                           | The Railway build log                                                                                                 |
-  | Rust toolchain | 1.100.0 (`rust-toolchain.toml`)                                                                                     | 1.100.0                                                                            | `rust-toolchain.toml`                                                                                                 |
+  | Rust toolchain | 1.100.1 (`rust-toolchain.toml`)                                                                                     | 1.100.1                                                                            | `rust-toolchain.toml`                                                                                                 |
 
   Keep test and production PostgreSQL on the same major version (§5).
 

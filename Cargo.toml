@@ -33,7 +33,7 @@ serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
 # the rustls provider of reqwest; a second provider makes `sslmode=verify-ca`
 # panic. Production uses `sslmode=verify-full` (STACK.md §5). `sqlx-toml` reads crates/server/sqlx.toml, which maps
 # TIMESTAMPTZ to Jiff.
-sqlx = { version = "=0.9.0", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "json", "sqlx-toml", "tls-rustls-aws-lc-rs"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "json", "sqlx-toml", "tls-rustls-aws-lc-rs"] }
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
@@ -49,7 +49,7 @@ getrandom = { version = "=0.4.3", default-features = false, features = ["std"] }
 # The Better Auth password hash: scrypt N=16384, r=16, p=1, 64 bytes.
 scrypt = { version = "=0.12.0", default-features = false }
 # The SHA-256 hash of a stored session token. Already in the graph (scrypt).
-sha2 = { version = "=0.11.1", default-features = false }
+sha2 = { version = "=0.11.2", default-features = false }
 # Constant-time comparison of a password hash.
 subtle = { version = "=2.6.1", default-features = false, features = ["std"] }
 # NFKC normalization of a password, like `String.prototype.normalize`.
