@@ -129,6 +129,7 @@
       "mise run test *",
       "mise run e2e *",
       "mise run verify *",
+      "mise run light *",
       "mise run sqlx:check *",
       "mise run sqlx:prepare *",
       "mise run db:start *",
