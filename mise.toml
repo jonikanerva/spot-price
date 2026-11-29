@@ -182,6 +182,23 @@ run = [
   { task = "e2e" },
 ]
 
+# The fast check for development (STACK.md §3). No step needs the network, a
+# container, or a database. The filter leaves out the integration test
+# binary of the server (it needs DATABASE_URL) and the test binaries of the
+# offline tools (one needs DATABASE_URL; the others run backtests for
+# minutes).
+[tasks.light]
+description = "The fast check: format-check, lint, the script tests, and the tests that need no database; verify stays the full gate"
+env = { SQLX_OFFLINE = "true" }
+run = [
+  { task = "format-check" },
+  { task = "lint" },
+  'for script in scripts/*.sh; do bash -n "$script" || exit 1; done',
+  "scripts/db-lock-test.sh",
+  "scripts/db-service-test.sh",
+  "cargo nextest run --workspace --locked --no-tests=fail -E 'not (package(spot-price-server) & binary(integration)) and not (package(spot-price-tools) & kind(test))'",
+]
+
 [tasks.smoke]
 description = "Smoke check of the service of `mise run dev` in this worktree (or BASE_URL); never production"
 run = 'BASE_URL="${BASE_URL:-http://localhost:$(cat .tmp/db/app-port 2>/dev/null || echo 3000)}" scripts/smoke-local.sh'
