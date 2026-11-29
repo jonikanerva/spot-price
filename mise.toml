@@ -18,11 +18,11 @@ SPOT_PRICE_PG_IMAGE = "docker.io/library/postgres:18.7@sha256:2ea8630df176ad090e
 # Node and pnpm run only the Playwright journeys and Prettier. They do not
 # ship in the production image.
 node = "26.13.1"
-pnpm = "12.21.0"
+pnpm = "12.23.0"
 # Keep the options equal to the pin of the owner's other projects; a different
 # option set makes mise reinstall the tool on every project switch.
-"cargo:sqlx-cli" = { version = "0.9.0", default-features = false, features = "postgres,rustls", locked = true }
-cargo-deny = "0.21.0"
+"cargo:sqlx-cli" = { version = "0.9.1", default-features = false, features = "postgres,rustls", locked = true }
+cargo-deny = "0.22.2"
 "aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
 "github:Boshen/cargo-shear" = "1.14.1"
 gitleaks = "8.30.1"
