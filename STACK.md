@@ -162,7 +162,7 @@ cargo-deny, cargo-nextest, cargo-shear, and Gitleaks.
 | HTTP contract       | utoipa 6, utoipa-axum 0.3                    | OpenAPI 3.1 document of the API routes         |
 | Time                | Jiff 1 (bundled tzdb), jiff-sqlx 1           | Instants, local days, DST                      |
 | Schedule            | croner 5 (`std`, `jiff` features)            | Job schedules in UTC and Europe/Oslo           |
-| Persistence         | PostgreSQL 18, SQLx 0.9                      | Checked query macros, migrations, transactions |
+| Persistence         | PostgreSQL 19, SQLx 0.9                      | Checked query macros, migrations, transactions |
 | Outbound HTTP       | reqwest 0.13 (rustls, gzip)                  | Nord Pool, Fingrid, OpenWeatherMap             |
 | Passwords           | scrypt, unicode-normalization, subtle        | Better Auth-compatible hashes (docs/adr/0002)  |
 | Logging             | tracing, tracing-subscriber                  | One JSON line per event with a field allowlist |
@@ -346,10 +346,14 @@ on the blocking pool behind a semaphore of two.
   `mise outdated --bump`. Each crate pin in `Cargo.toml` is exact, so also
   compare each direct crate with its latest stable release on crates.io.
   Read the PostgreSQL major version of production with
-  `neon projects get autumn-dream-98820540` (field `pg_version`). Neon
-  applies the minor updates.
+  `neon projects get crimson-cell-39172746` (field `pg_version`). Neon
+  applies the minor updates. Compare that major version with the latest
+  PostgreSQL major version and with the major versions that Neon supports
+  (the Neon version policy page). A newer major version is a data move to
+  a new Neon project (§5, §15 Maintenance).
   Compare `rust-toolchain.toml` with the latest stable Rust release. Compare
-  `SPOT_PRICE_PG_IMAGE` with the latest `postgres:18.x` tag on Docker Hub.
+  `SPOT_PRICE_PG_IMAGE` with the latest `postgres` tag on Docker Hub of the
+  production major version, and with the latest major version.
   Compare
   each infrastructure version in §15 with its latest stable release. Record
   the release date of each candidate version (§15, Dependencies). The checks
@@ -499,10 +503,13 @@ connection.
 
 ## 5. Persistence shape
 
-- **Storage:** PostgreSQL 18 in the Neon project `spot-price` (project id
-  `autumn-dream-98820540`, region `aws-eu-central-1`, branch `production`,
+- **Storage:** PostgreSQL 19 in the Neon project `spot-price` (project
+  id `crimson-cell-39172746`, region `aws-eu-central-1`, branch `main`,
   database `neondb`, role `neondb_owner`), on the Neon Free plan (owner
-  decision 2026-11-16, docs/adr/0009). The service stays on Railway. Until
+  decision 2026-11-16, docs/adr/0009). A Neon project has one PostgreSQL
+  major version, so a major upgrade moves the data to a new project (Data
+  move below). The compute autoscales from 0.25 to 2 CU and suspends
+  after 5 minutes without queries (the Neon default). The service stays on Railway. Until
   2026-11-16 the database was the Railway service `Postgres spot-price`.
   The owner removed that service and its volume on 2026-11-17 (§15). The
   schema is the schema of the TypeScript migrations
@@ -575,10 +582,12 @@ connection.
   1. Pass the connection strings through `railway run` and
      `neon connection-string`, never through a file, a log, or a chat. Use
      the client of the newer major version, for example
-     `mise x conda:postgresql@18.7 -- pg_dump`.
+     `mise x conda:postgresql@19.0 -- pg_dump`. The conda client of mise
+     reads the CA store of macOS, so `sslrootcert=system` works. Pipe
+     `pg_dump -Fc` into `pg_restore`, so no dump file is written.
   2. Rehearse first. Copy with `pg_dump -Fc -O -x --lock-wait-timeout=20s`
-     and `pg_restore -O -x --single-transaction` into a private temporary
-     directory. Compare the checksum of every table on both sides. The
+     and `pg_restore -O -x --single-transaction` into the new database.
+     Compare the checksum of every table on both sides. The
      rehearsal of 2026-11-16 took about 8 minutes.
   3. Do the move in one hour, from HH:06 to HH:55. The HH:00 jobs then
      finish before the copy, and the next HH:00 jobs run after the switch,
@@ -587,7 +596,7 @@ connection.
      prices again at start. The move of 2026-11-16 ran from 11:17 to
      11:28 UTC.
   4. Copy again with `--clean --if-exists`, compare the checksums, and
-     delete the dump file. It holds the account and the API key.
+     delete any dump file. It holds the account and the API key.
   5. Change `DATABASE_URL`. When the previous deployment is `REMOVED`, read
      the source checksums again. Only `api_keys.last_used_at` can differ.
      Another difference is a lost write: stop, and let the owner decide.
@@ -849,7 +858,7 @@ without a pointer.
 ## 12. Best practices source
 
 - [Axum 0.8](https://docs.rs/axum/0.8.9/), [tower-http 0.7](https://docs.rs/tower-http/0.7.1/), [Tokio shutdown](https://tokio.rs/tokio/topics/shutdown)
-- [SQLx 0.9](https://docs.rs/sqlx/0.9.1/), [jiff-sqlx](https://docs.rs/jiff-sqlx/1.0.0/), [PostgreSQL 18](https://www.postgresql.org/docs/18/)
+- [SQLx 0.9](https://docs.rs/sqlx/0.9.1/), [jiff-sqlx](https://docs.rs/jiff-sqlx/1.0.0/), [PostgreSQL 19](https://www.postgresql.org/docs/19/)
 - [Jiff](https://docs.rs/jiff/1.0.3/), [croner 5](https://docs.rs/croner/5.0.1/), [reqwest 0.13](https://docs.rs/reqwest/0.13.5/), [utoipa](https://docs.rs/utoipa/6.0.0/)
 - [scrypt](https://docs.rs/scrypt/0.12.0/), [ECMAScript Number::toString](https://tc39.es/ecma262/#sec-numeric-types-number-tostring)
 - Upstream contracts: Nord Pool Data Portal API, [Fingrid open data](https://data.fingrid.fi/), [OpenWeatherMap One Call 3.0](https://openweathermap.org/api/one-call-3)
@@ -882,7 +891,7 @@ is no CI.
 | P2–P4: types and dependencies | Clippy, cargo-deny, cargo-shear; dependency reasons (§6); crate boundary                                                 | Purity inside the domain crate is review-only                                                               |
 | P3, P5: API contract          | HTTP golden replay; `contract:check`; OpenAPI comparison                                                                 | Golden files come from one TypeScript commit                                                                |
 | P5: data meaning              | Domain golden files (price math, local days, queries, forecast)                                                          | Forecast tolerance (§13)                                                                                    |
-| P5–P7: storage                | `sqlx:check`; migration tests (TS schema, empty, repeat, partial ledger, failure kinds); snapshot; precheck; store tests | PostgreSQL 18.7 test server (Apple container); production: PostgreSQL 18 on Neon with `sslmode=verify-full` |
+| P5–P7: storage                | `sqlx:check`; migration tests (TS schema, empty, repeat, partial ledger, failure kinds); snapshot; precheck; store tests | PostgreSQL 19.0 test server (Apple container); production: PostgreSQL 19 on Neon with `sslmode=verify-full` |
 | P3, P7: security              | Gitleaks; cargo-deny; `pnpm audit`; password vector tests; session expiry, renewal, sign-out, and Origin tests           | Scanners do not prove authorization                                                                         |
 | P5–P7: browser                | Playwright journeys against the Rust binary                                                                              | Chromium only; no axe check                                                                                 |
 | P7: release                   | Before merge: Railpack plan; owner-run schema snapshot and precheck when §15 asks for them. After release: §15 checks    | A local macOS build is not the Linux artifact                                                               |
@@ -976,10 +985,10 @@ info --show-plan .` after a change to a manifest or to `railpack.json`.
      read-only:
 
      ```bash
-     NEON="$(neon connection-string --project-id autumn-dream-98820540 \
+     NEON="$(neon connection-string --project-id crimson-cell-39172746 \
        --database-name neondb --role-name neondb_owner | sed 's/?.*$//')?sslmode=verify-full&sslrootcert=system"
      pgc() { PGOPTIONS='-c default_transaction_read_only=on' \
-       mise x conda:postgresql@18.7 -- psql "$@"; }
+       mise x conda:postgresql@19.0 -- psql "$@"; }
      pgc "$NEON" -X -q -A -t -f - <scripts/schema-snapshot.sql \
        | diff crates/server/tests/fixtures/schema-snapshot.txt -
      pgc "$NEON" -X -q -A -t -f - <scripts/release-precheck.sql
@@ -1056,7 +1065,7 @@ and an API key.
 
   | Component      | Production                                                                                                          | Test and local                                                                     | How to read the version                                                                                               |
   | -------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-  | PostgreSQL     | 18.7 on Neon (project `spot-price`, `aws-eu-central-1`, Free plan; read 2026-11-16); Neon applies the minor updates | Image `postgres:18.7` in an Apple container (`SPOT_PRICE_PG_IMAGE` in `mise.toml`) | Production: `neon projects get autumn-dream-98820540` (`pg_version`) or `SELECT version()`. Test: `mise run db:info`. |
+  | PostgreSQL     | 19.0 on Neon (project `spot-price`, `aws-eu-central-1`, Free plan; read 2026-11-29); Neon applies the minor updates | Image `postgres:19.0` in an Apple container (`SPOT_PRICE_PG_IMAGE` in `mise.toml`) | Production: `neon projects get crimson-cell-39172746` (`pg_version`) or `SELECT version()`. Test: `mise run db:info`. |
   | Source builder | Railpack; Railway selects the version                                                                               | Not used                                                                           | The Railway build log                                                                                                 |
   | Runtime image  | Railpack runtime image; Railway selects the version                                                                 | Not used                                                                           | The Railway build log                                                                                                 |
   | Rust toolchain | 1.100.1 (`rust-toolchain.toml`)                                                                                     | 1.100.1                                                                            | `rust-toolchain.toml`                                                                                                 |
