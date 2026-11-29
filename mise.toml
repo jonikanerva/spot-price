@@ -116,10 +116,11 @@ env = { SQLX_OFFLINE = "true" }
 run = "cargo build --release --locked --package spot-price-server"
 
 [tasks.test]
-description = "The lock test of scripts/db.sh, then nextest and the doc tests against a new test server"
+description = "The lock test and the service test of scripts/db.sh, then nextest and the doc tests against a new test server"
 env = { SQLX_OFFLINE = "true" }
 run = [
   "scripts/db-lock-test.sh",
+  "scripts/db-service-test.sh",
   "scripts/db.sh with-test-db -- sh -c 'cargo nextest run --workspace --locked --no-tests=fail && cargo test --doc --workspace --locked'",
 ]
 
@@ -180,6 +181,23 @@ run = [
   { task = "build" },
   { task = "test" },
   { task = "e2e" },
+]
+
+# The fast check for development (STACK.md §3). No step needs the network, a
+# container, or a database. The filter leaves out the integration test
+# binary of the server (it needs DATABASE_URL) and the test binaries of the
+# offline tools (one needs DATABASE_URL; the others run backtests for
+# minutes).
+[tasks.light]
+description = "The fast check: format-check, lint, the script tests, and the tests that need no database; verify stays the full gate"
+env = { SQLX_OFFLINE = "true" }
+run = [
+  { task = "format-check" },
+  { task = "lint" },
+  'for script in scripts/*.sh; do bash -n "$script" || exit 1; done',
+  "scripts/db-lock-test.sh",
+  "scripts/db-service-test.sh",
+  "cargo nextest run --workspace --locked --no-tests=fail -E 'not (package(spot-price-server) & binary(integration)) and not (package(spot-price-tools) & kind(test))'",
 ]
 
 [tasks.smoke]

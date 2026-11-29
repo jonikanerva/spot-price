@@ -16,6 +16,7 @@ assumptions from requirements and observed facts; state unresolved user-visible 
 
 ## Decisions and authority
 
+<Risk class of each changed surface; expected size: files and review rounds.>
 <Material choices and relevant product constraints. Link significant ADRs only.>
 <VISION.md → Decision Filter: the outcome for each relevant question, and any conflict.>
 <Owner-reserved review, testing, merge, or release; required escalations and their outcome.>
@@ -24,7 +25,9 @@ assumptions from requirements and observed facts; state unresolved user-visible 
 
 - Version and integration base: <head SHA and base SHA>
 - Environment: <toolchain, configuration, platform, and relevant fixtures>
+- Dependency freshness: <date and result of the last run, deps PR links, and retained pins with reasons>
 - Required checks: <command or CI job, result, and evidence for this version>
+- Full verify: <who ran it once, on which head and base, and the result; or pending for the lead>
 - Reproduction: <procedure/script, safe inputs or reconstruction, expected
   outcomes and sources, retained result links; agent trial inputs/settings if used>
 - Independent review: <required or not, reason, and review link when complete>

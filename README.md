@@ -131,7 +131,7 @@ Finland (FI), Sweden (SE1-SE4), Norway (NO1-NO5), Denmark (DK1-DK2), Estonia (EE
 
 ### Prerequisites
 
-Install [mise](https://mise.jdx.dev), [rustup](https://rustup.rs), and the Apple [`container`](https://github.com/apple/container/releases) tool 1.0.0 or later on an Apple silicon Mac. Run `container system start` once. `rust-toolchain.toml` pins Rust. `mise.toml` pins the PostgreSQL image (`SPOT_PRICE_PG_IMAGE`) and the other tools: Node and pnpm (Playwright and Prettier only), sqlx-cli, cargo-deny, cargo-nextest, cargo-shear, and Gitleaks. Do not install PostgreSQL on the Mac. Docker, Colima, and OrbStack are not needed.
+Install [mise](https://mise.jdx.dev), [rustup](https://rustup.rs), and the Apple [`container`](https://github.com/apple/container/releases) tool 1.0.0 or later on an Apple silicon Mac. The database tasks start the service of `container` when it is stopped. `rust-toolchain.toml` pins Rust. `mise.toml` pins the PostgreSQL image (`SPOT_PRICE_PG_IMAGE`) and the other tools: Node and pnpm (Playwright and Prettier only), sqlx-cli, cargo-deny, cargo-nextest, cargo-shear, and Gitleaks. Do not install PostgreSQL on the Mac. Docker, Colima, and OrbStack are not needed.
 
 ### Setup
 
@@ -154,7 +154,7 @@ Every local PostgreSQL server runs in an Apple container (`scripts/db.sh`, `STAC
 - **Clean-up:** each task first removes the test servers of ended runs and the dev data of removed worktrees. Before you move a worktree, write its data with `mise run db:dump <file>`.
 - **Keep a failed run:** `SPOT_PRICE_DB_KEEP=failed mise run test` keeps the server and its log; `mise run db:gc` removes it.
 - **Copy dev data:** `mise run db:clone <path of another worktree>`, `db:restore <file>`, and `db:reset` replace the dev database. They first write the old database to `.tmp/db/backups/`. `db:dump <file>` writes a `pg_dump` archive.
-- **Sandbox:** the database tasks need the XPC service of `container`. In a sandbox that blocks it, they stop with "the container system service does not answer".
+- **Sandbox:** the database tasks need the XPC service of `container`. In a sandbox that blocks it, they stop with "an agent sandbox blocks the Apple container service". Run the task outside the sandbox.
 
 ### Tasks
 
@@ -166,6 +166,7 @@ Every local PostgreSQL server runs in an Apple container (`scripts/db.sh`, `STAC
 | `mise run test`                 | All Rust tests against a new test server                                        |
 | `mise run e2e`                  | Playwright journeys against the Rust binary                                     |
 | `mise run verify`               | The full gate: format, lint, query metadata, contract, scans, build, tests, e2e |
+| `mise run light`                | The fast check: format, lint, script tests, and the tests without a database    |
 | `mise run dev`                  | Start and migrate the dev server, then run the service with `.env.local`        |
 | `mise run sqlx:prepare`         | Regenerate `.sqlx` after a query or migration change                            |
 | `mise run db:start` / `db:stop` | Optional: keep the dev server running / stop it; the data stays                 |
@@ -180,7 +181,7 @@ The server binary has three commands: `spot-price migrate`, `spot-price serve`, 
 
 ### Verification & governance
 
-There is no CI. Run `mise run verify` before pushing. A material change also gets an independent `/codereview`, and the reviewer runs `mise run verify` again on the integrated result. `STACK.md → Applicability and evidence` lists the full gate.
+There is no CI. During development, run `mise run light` and the tests of the changed parts. The full `mise run verify` runs once for each version to be merged; `DOCTRINE.md` P6 and P9 state who runs it and which changes need an independent `/codereview`. `STACK.md → Applicability and evidence` lists the full gate.
 
 ### Environment variables
 
