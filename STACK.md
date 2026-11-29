@@ -442,6 +442,8 @@ commands of this project: the names, the port range, the service address of
   `target/`.
 - **Agent sandbox:** `.claude/settings.json` lists these tasks in
   `sandbox.excludedCommands`, because the `container` tool needs XPC. The
+  list also holds `light`: `scripts/db-lock-test.sh` needs `ps`, and the
+  sandbox blocks `ps`. The
   entries match only a plain call such as `mise run verify`. A call with
   `cd`, a pipe, or a redirect stays in the sandbox and fails.
 
