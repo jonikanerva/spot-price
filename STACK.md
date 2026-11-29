@@ -28,10 +28,33 @@ Posture`). Price and grid data are public and can be fetched again. Most
   of 6 hours (§5), so a destructive migration or a database loss is the
   main irreversible risk. Fingrid forecast vintages and weather forecasts
   cannot be fetched again.
-- **Change risk:** assess each change against that rationale. Changes to
-  price math, the cheapest-window answer, the v1 wire format, sign-in,
-  sessions, API keys, migrations, retention, or the release configuration
-  are material. A risk label does not waive required checks or review.
+- **Change risk:** `DOCTRINE.md` (introduction) decides the risk class of
+  each changed surface. High-class surfaces of this project:
+  - stored data: `migrations/`, the queries and the retention rules in
+    `crates/server/src/store/` and `crates/server/src/db.rs`, the `.sqlx/`
+    metadata, and the writes of the jobs in `crates/server/src/jobs/`;
+  - secrets, sessions, and access control: `crates/server/src/auth/`, the
+    session, account, API key, and rate limit code in
+    `crates/server/src/http/`, and the secret settings in
+    `crates/server/src/config.rs`;
+  - private data: the account, the contract settings, and the API keys
+    (`VISION.md → Persistence and Privacy Posture`), also in logs
+    (`crates/server/src/observability.rs`);
+  - spending: the call rate of the upstream APIs that need a key
+    (`crates/server/src/jobs/scheduler.rs`, `crates/server/src/upstream/`)
+    and the growth of the database against the Neon plan (§5);
+  - the release path: `railpack.json`, `RAILWAY.md`, `rust-toolchain.toml`,
+    the `migrate` and `serve` commands (`crates/server/src/main.rs`,
+    `crates/server/src/lifecycle.rs`), and the Railway and Neon settings
+    (§15);
+  - the check gates: the tasks of `mise.toml`, `scripts/`, `deny.toml`,
+    `.gitleaks.toml`, `clippy.toml`, and `.claude/settings.json`.
+
+  Every other surface has the light class, for example price math, the
+  cheapest-window answer, the forecast, the response format, the setup
+  page, the offline tools, and documents. Their golden tests stay required
+  (§14). A class does not waive a required check.
+
 - **Shape:** one Rust service in a three-crate workspace. The setup page is
   one HTML document with one inline script, rendered once at start-up.
 - **Critical execution paths:** (1) API request: key check, rate limit,
@@ -73,7 +96,7 @@ migrations/            # SQLx migrations
 .sqlx/                 # committed SQLx query metadata
 contract/openapi.json  # exported OpenAPI 3.1 document
 e2e/                   # Playwright journeys against the Rust binary
-scripts/               # db.sh, db-lock-test.sh, smoke-local.sh, schema-snapshot.sql, golden generators (history only)
+scripts/               # db.sh, db-lock-test.sh, db-service-test.sh, smoke-local.sh, schema-snapshot.sql, golden generators (history only)
 docs/adr/              # decisions
 Cargo.toml  Cargo.lock  rust-toolchain.toml  clippy.toml  deny.toml  mise.toml
 railpack.json  .gitleaks.toml  package.json  pnpm-lock.yaml
@@ -119,9 +142,9 @@ Install mise and rustup. Then run in the repository root:
 mise trust && mise run setup
 ```
 
-Install the Apple `container` tool 1.0.0 or later and run `container system
-start` once. The Mac has no PostgreSQL install: every local server runs in an
-Apple container (§3). `rust-toolchain.toml` owns the Rust version.
+Install the Apple `container` tool 1.0.0 or later. The database tasks start
+its service when it is stopped (§3). The Mac has no PostgreSQL install: every
+local server runs in an Apple container (§3). `rust-toolchain.toml` owns the Rust version.
 `SPOT_PRICE_PG_IMAGE` in `mise.toml` owns the PostgreSQL image. `mise.toml`
 owns the other tools: Node, pnpm, sqlx-cli 0.9.1,
 cargo-deny, cargo-nextest, cargo-shear, and Gitleaks.
@@ -283,6 +306,35 @@ on the blocking pool behind a semaphore of two.
   `scan:secrets`, `scan:deps`, build, test, and e2e, in this order. It stops
   at the first failed step. The Playwright journeys are part of `verify`.
   All steps of one `verify` run share one test server.
+- **Fast check:** `mise run light`, for development (`DOCTRINE.md` P6). It
+  runs format-check, lint, a syntax check of `scripts/*.sh`,
+  `scripts/db-lock-test.sh`, `scripts/db-service-test.sh` (the service check
+  of `scripts/db.sh` against a stub `container` program), and the nextest
+  tests that need no database and end fast: the unit tests of the three
+  crates and the domain tests. It leaves out the `integration` test binary
+  of `spot-price-server` (it needs a database), the test binaries in
+  `crates/tools/tests/` (`db` needs a database; the others run backtests
+  for minutes), the doc tests, `sqlx:check`, `contract:check`, the scans,
+  the release build, and e2e. It needs no network, no container, and no
+  database. It does not replace `verify`.
+- **Tests that CI does not run:** there is no CI. Every required test runs
+  locally. `mise run verify` holds all of them except
+  `scripts/db-service-test.sh` and the syntax check of the scripts; only
+  `mise run light` runs these two. A change to `scripts/` needs
+  `mise run light` and one database task outside the sandbox, for example
+  `mise run sqlx:check`. A change to a query, a migration, a store, an HTTP route,
+  the forecast, or the offline tools also needs `mise run test` before
+  review, because `light` leaves out the database tests and the tools tests.
+- **Local services:** the database tasks (`dev`, `test`, `e2e`, `sqlx:*`,
+  `verify`, `db:*`, and `setup`) need the service of the Apple `container`
+  tool and a PostgreSQL server in a container. Each task starts a stopped
+  service itself with `container system start --enable-kernel-install`,
+  without a question, and leaves it running. Each task then starts its
+  server, waits until PostgreSQL answers, and removes what "Local PostgreSQL"
+  below states. Each worktree and each test run has its own server. An agent
+  sandbox blocks the service; the task then fails with "an agent sandbox
+  blocks the Apple container service" and starts nothing. Run the task
+  outside the sandbox ("Agent sandbox" below).
 - **dev:** starts the dev server of the worktree, migrates it, and runs the
   service with `.env.local`. At exit it stops the dev server.
 - **Other tasks:** `sqlx:prepare` (regenerate `.sqlx` after a query or
@@ -312,8 +364,9 @@ themselves, so a developer or an agent runs only `dev`, `test`, `e2e`,
 `sqlx:*`, or `verify`. Agents and people never start, stop, or remove the
 containers or volumes by hand.
 
-`scripts/db.sh` and `scripts/db-lock-test.sh` are the same files in caltodo,
-mastofeed, and spot-price; keep them byte-identical. `scripts/db-project.sh` holds the settings and the
+`scripts/db.sh`, `scripts/db-lock-test.sh`, and `scripts/db-service-test.sh`
+are the same files in caltodo, mastofeed, and spot-price; keep them
+byte-identical. `scripts/db-project.sh` holds the settings and the
 commands of this project: the names, the port range, the service address of
 `dev`, and `e2e`.
 
@@ -412,9 +465,8 @@ never answers. `db:start` and `dev` then create the dev container again; the dat
 stays in the volume.
 
 The container adds a few seconds of start-up per run. The database work
-itself has the same speed. Limitations: the `container` service must run;
-a sandbox that blocks XPC stops the database tasks; the first start of a
-worktree creates its volume.
+itself has the same speed. Limitations: a sandbox that blocks XPC stops the
+database tasks; the first start of a worktree creates its volume.
 
 **No `.env` file.** The SQLx query macros parse every `.env` file in the
 crate directory and its parent directories at compile time. Keep local
@@ -422,8 +474,9 @@ settings in `.env.local`. sqlx-cli runs with `--no-dotenv`.
 
 **Sandboxes.** The `container` tool talks to its system service over XPC,
 and the tests bind `127.0.0.1` ports. A sandbox that blocks either makes the
-database tasks fail with "the container system service does not answer";
-that is a missing environment, not a pass.
+database tasks fail. For the service, the failure is "an agent sandbox
+blocks the Apple container service"; run the task outside the sandbox. That
+failure is a missing environment, not a pass.
 
 ---
 
@@ -819,13 +872,14 @@ without a pointer.
 
 ## 14. Applicability and evidence
 
-Run the required tests and the full `mise run verify` locally on the version
-to be merged against the current base. Missing or failed mandatory local
-evidence blocks merge. There is no CI.
+`DOCTRINE.md` P6 and P9 state which checks run during development, and who
+runs the full `mise run verify` once on the version to be merged against the
+current base. Missing or failed mandatory local evidence blocks merge. There
+is no CI.
 
 | Doctrine / applicability      | Required evidence                                                                                                        | Environment / gap                                                                                           |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| P1, P6: each task             | Criteria, failures, assumptions, check mapping in the PR                                                                 | Lead records; independent review for material changes                                                       |
+| P1, P6: each task             | Criteria, failures, assumptions, check mapping in the PR                                                                 | Lead records; independent review as P9 requires                                                             |
 | P2–P4: types and dependencies | Clippy, cargo-deny, cargo-shear; dependency reasons (§6); crate boundary                                                 | Purity inside the domain crate is review-only                                                               |
 | P3, P5: API contract          | HTTP golden replay; `contract:check`; OpenAPI comparison                                                                 | Golden files come from one TypeScript commit                                                                |
 | P5: data meaning              | Domain golden files (price math, local days, queries, forecast)                                                          | Forecast tolerance (§13)                                                                                    |
@@ -833,7 +887,7 @@ evidence blocks merge. There is no CI.
 | P3, P7: security              | Gitleaks; cargo-deny; `pnpm audit`; password vector tests; session expiry, renewal, sign-out, and Origin tests           | Scanners do not prove authorization                                                                         |
 | P5–P7: browser                | Playwright journeys against the Rust binary                                                                              | Chromium only; no axe check                                                                                 |
 | P7: release                   | Before merge: Railpack plan; owner-run schema snapshot and precheck when §15 asks for them. After release: §15 checks    | A local macOS build is not the Linux artifact                                                               |
-| P8–P9: material change        | Independent review with the reviewer's own `mise run verify`                                                             | Separate reviewer context                                                                                   |
+| P9: material change           | Independent review; for a change with a high-class part, the reviewer runs the one full `mise run verify`                | Separate reviewer context                                                                                   |
 
 ### Golden files
 
