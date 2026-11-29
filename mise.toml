@@ -8,7 +8,7 @@ idiomatic_version_file_enable_tools = ["rust"]
 
 [env]
 # The only PostgreSQL version setting of the local servers (STACK.md §3 and
-# §15 Infrastructure). The major version follows production (PostgreSQL 18
+# §15 Infrastructure). The major version follows production (PostgreSQL 19
 # on Neon). The digest pins the multi-platform image index; the tag is
 # for people. scripts/db.sh runs every local server from this image in an
 # Apple container; the Mac has no PostgreSQL install.

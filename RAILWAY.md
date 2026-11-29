@@ -8,7 +8,7 @@ page is a short checklist.
 1. Create a Railway project from this repository.
 2. Add one service for the app. Railpack builds it from `railpack.json`
    (Rust provider). Do not pin the Railpack version; Railway selects it.
-3. The database is the Neon project `spot-price-19` (`STACK.md` §5). Set
+3. The database is the Neon project `spot-price` (`STACK.md` §5). Set
    `DATABASE_URL` to the direct Neon URL with `sslmode=verify-full`. Do not
    use the `-pooler` endpoint.
 

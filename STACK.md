@@ -503,12 +503,13 @@ connection.
 
 ## 5. Persistence shape
 
-- **Storage:** PostgreSQL 19 in the Neon project `spot-price-19` (project
+- **Storage:** PostgreSQL 19 in the Neon project `spot-price` (project
   id `crimson-cell-39172746`, region `aws-eu-central-1`, branch `main`,
   database `neondb`, role `neondb_owner`), on the Neon Free plan (owner
   decision 2026-11-16, docs/adr/0009). A Neon project has one PostgreSQL
   major version, so a major upgrade moves the data to a new project (Data
-  move below). The service stays on Railway. Until
+  move below). The compute autoscales from 0.25 to 2 CU and suspends
+  after 5 minutes without queries (the Neon default). The service stays on Railway. Until
   2026-11-16 the database was the Railway service `Postgres spot-price`.
   The owner removed that service and its volume on 2026-11-17 (§15). The
   schema is the schema of the TypeScript migrations
@@ -1062,12 +1063,12 @@ and an API key.
 
 - **Infrastructure:**
 
-  | Component      | Production                                                                                                             | Test and local                                                                     | How to read the version                                                                                               |
-  | -------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-  | PostgreSQL     | 19.0 on Neon (project `spot-price-19`, `aws-eu-central-1`, Free plan; read 2026-11-29); Neon applies the minor updates | Image `postgres:19.0` in an Apple container (`SPOT_PRICE_PG_IMAGE` in `mise.toml`) | Production: `neon projects get crimson-cell-39172746` (`pg_version`) or `SELECT version()`. Test: `mise run db:info`. |
-  | Source builder | Railpack; Railway selects the version                                                                                  | Not used                                                                           | The Railway build log                                                                                                 |
-  | Runtime image  | Railpack runtime image; Railway selects the version                                                                    | Not used                                                                           | The Railway build log                                                                                                 |
-  | Rust toolchain | 1.100.1 (`rust-toolchain.toml`)                                                                                        | 1.100.1                                                                            | `rust-toolchain.toml`                                                                                                 |
+  | Component      | Production                                                                                                          | Test and local                                                                     | How to read the version                                                                                               |
+  | -------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+  | PostgreSQL     | 19.0 on Neon (project `spot-price`, `aws-eu-central-1`, Free plan; read 2026-11-29); Neon applies the minor updates | Image `postgres:19.0` in an Apple container (`SPOT_PRICE_PG_IMAGE` in `mise.toml`) | Production: `neon projects get crimson-cell-39172746` (`pg_version`) or `SELECT version()`. Test: `mise run db:info`. |
+  | Source builder | Railpack; Railway selects the version                                                                               | Not used                                                                           | The Railway build log                                                                                                 |
+  | Runtime image  | Railpack runtime image; Railway selects the version                                                                 | Not used                                                                           | The Railway build log                                                                                                 |
+  | Rust toolchain | 1.100.1 (`rust-toolchain.toml`)                                                                                     | 1.100.1                                                                            | `rust-toolchain.toml`                                                                                                 |
 
   Keep test and production PostgreSQL on the same major version (§5).
 
