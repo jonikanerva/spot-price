@@ -132,9 +132,36 @@ die() {
 require_container() {
   command -v container >/dev/null ||
     die "the Apple container tool is missing; install it from https://github.com/apple/container/releases"
-  # A sandbox without the XPC service of the tool fails here too.
+  ensure_service
+}
+
+# An agent sandbox that blocks the XPC service of the tool gives a
+# permission error. A start cannot correct that, so the script names the
+# cause.
+sandbox_blocked() { # $1 = the output of a failed `container system` call
+  case "$1" in
+    *'not permitted'*)
+      die "an agent sandbox blocks the Apple container service (\"Operation not permitted\"). Run this command outside the sandbox."
+      ;;
+  esac
+}
+
+# Starts the Apple container service when it is stopped. The flag
+# --enable-kernel-install prevents the question of the first start and
+# installs the default kernel of the tool when none exists. With standard
+# input from /dev/null, no start waits for an answer. The service stays
+# running after the run.
+ensure_service() {
+  local output
+  if output="$(container system status 2>&1)"; then return 0; fi
+  sandbox_blocked "$output"
+  say "the Apple container service is stopped; starting it"
+  if ! output="$(container system start --enable-kernel-install 2>&1 </dev/null)"; then
+    sandbox_blocked "$output"
+    die "'container system start --enable-kernel-install' failed: $output"
+  fi
   container system status >/dev/null 2>&1 ||
-    die "the container system service does not answer; run 'container system start', or run outside a sandbox that blocks it"
+    die "the Apple container service does not answer after its start. Run 'container system status' and read its output."
 }
 
 # --- processes and locks ---------------------------------------------------
@@ -986,8 +1013,7 @@ cmd_setup() {
     0.*) die "container $version is too old; version 1.0.0 or later is required" ;;
   esac
   say "container $version"
-  container system status >/dev/null 2>&1 ||
-    die "the container system service is not running; run: container system start, then run setup again"
+  ensure_service
   # Only the arm64 image: a pull of every platform takes minutes.
   container image pull --platform linux/arm64 --progress none "$IMAGE" >/dev/null
   say "image ready: $IMAGE"
