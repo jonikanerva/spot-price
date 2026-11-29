@@ -89,7 +89,7 @@ mod baseline {
         let offset = |at: i64| {
             Timestamp::from_millisecond(at)
                 .unwrap()
-                .to_zoned(zone.clone())
+                .to_zoned_datetime(zone.clone())
                 .offset()
         };
         let mut series_start = ms("2025-12-31T23:00:00Z");

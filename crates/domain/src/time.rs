@@ -98,7 +98,7 @@ pub struct CurrentAndNextDate {
 /// The year has no zero padding, like `String(date.getUTCFullYear())`.
 #[must_use]
 pub fn format_utc_date(instant: Timestamp) -> String {
-    format_date(instant.to_zoned(TimeZone::UTC).date())
+    format_date(instant.to_zoned_datetime(TimeZone::UTC).date())
 }
 
 /// `YYYY-MM-DD` of the local calendar date of `instant` in `zone`.
@@ -143,7 +143,7 @@ pub fn next_calendar_day(date: Date) -> Result<Date, OutOfRange> {
 /// # Errors
 /// [`OutOfRange`] when the day is outside the Jiff range.
 pub fn start_of_local_day_utc(date: Date, zone: &TimeZone) -> Result<Timestamp, OutOfRange> {
-    date.to_zoned(zone.clone())
+    date.to_zoned_datetime(zone.clone())
         .and_then(|day| day.start_of_day())
         .map(|start| start.timestamp())
         .map_err(|_| OutOfRange)

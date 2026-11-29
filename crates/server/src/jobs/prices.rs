@@ -55,7 +55,7 @@ impl FetchJobError {
 /// The UTC date of `instant`.
 #[must_use]
 pub fn utc_date(instant: Timestamp) -> Date {
-    instant.to_zoned(TimeZone::UTC).date()
+    instant.to_zoned_datetime(TimeZone::UTC).date()
 }
 
 /// Whether every area has at least [`MIN_ENTRIES_PER_AREA`] prices that
@@ -177,7 +177,7 @@ fn log_result(result: FetchResult) {
 /// `[00:00, 23:59:59.999)` of the UTC `date`, as in the TypeScript service.
 fn utc_date_range(date: Date) -> Result<(Timestamp, Timestamp), StoreError> {
     let start = date
-        .to_zoned(TimeZone::UTC)
+        .to_zoned_datetime(TimeZone::UTC)
         .map_err(|_| StoreError::InvalidRow)?
         .timestamp();
     let end = start

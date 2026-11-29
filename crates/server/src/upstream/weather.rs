@@ -204,7 +204,7 @@ fn decode_daily(
         issued_at,
         // The UTC calendar date; equal to the local date of any point between
         // UTC-11 and UTC+11. STACK.md §7 forbids local-time arithmetic here.
-        target_date: target_dt.to_zoned(TimeZone::UTC).date(),
+        target_date: target_dt.to_zoned_datetime(TimeZone::UTC).date(),
         target_dt,
         temp_morn: number_field(temp, "morn")?,
         temp_day: number_field(temp, "day")?,

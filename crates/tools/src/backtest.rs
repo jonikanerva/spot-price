@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 
 use jiff::tz::{AmbiguousOffset, TimeZone};
-use jiff::{Span, Timestamp, Zoned};
+use jiff::{Span, Timestamp, ZonedDateTime};
 use spot_price_domain::areas::Area;
 use spot_price_domain::forecast::{
     CORRECTION_HISTORY_DAYS, CalibratedBands, CorrectionDiagnostics, CorrectionExamples,
@@ -897,16 +897,16 @@ pub fn baseline_for(
 fn last_published_day_key(target_ms: i64, series_start_ms: i64, zone: &TimeZone) -> Option<i64> {
     let start = Timestamp::from_millisecond(series_start_ms)
         .ok()?
-        .to_zoned(zone.clone());
+        .to_zoned_datetime(zone.clone());
     let window_start = start.checked_sub(Span::new().days(1)).ok()?.timestamp();
     let window_end = start.timestamp();
     let target = Timestamp::from_millisecond(target_ms)
         .ok()?
-        .to_zoned(zone.clone());
+        .to_zoned_datetime(zone.clone());
     let previous_date = start.date().checked_sub(Span::new().days(1)).ok()?;
-    let mut candidates: Vec<Zoned> = Vec::new();
+    let mut candidates: Vec<ZonedDateTime> = Vec::new();
     for date in [previous_date, start.date()] {
-        let ambiguous = zone.to_ambiguous_zoned(date.to_datetime(target.time()));
+        let ambiguous = zone.to_ambiguous_zoned_datetime(date.to_datetime(target.time()));
         let instants = match ambiguous.offset() {
             AmbiguousOffset::Unambiguous { .. } => vec![ambiguous.compatible().ok()?],
             AmbiguousOffset::Gap { .. } => Vec::new(),

@@ -137,8 +137,8 @@ cargo-deny, cargo-nextest, cargo-shear, and Gitleaks.
 | Errors              | `Result`, enums, thiserror                   | Fixed-text error kinds per adapter             |
 | Wire representation | serde, serde_json, a first-party JSON writer | JavaScript number format (docs/adr/0003)       |
 | HTTP contract       | utoipa 6, utoipa-axum 0.3                    | OpenAPI 3.1 document of the API routes         |
-| Time                | Jiff 0.2 (bundled tzdb), jiff-sqlx 0.2       | Instants, local days, DST                      |
-| Schedule            | croner 4 (`jiff` feature)                    | Job schedules in UTC and Europe/Oslo           |
+| Time                | Jiff 1 (bundled tzdb), jiff-sqlx 1           | Instants, local days, DST                      |
+| Schedule            | croner 5 (`std`, `jiff` features)            | Job schedules in UTC and Europe/Oslo           |
 | Persistence         | PostgreSQL 18, SQLx 0.9                      | Checked query macros, migrations, transactions |
 | Outbound HTTP       | reqwest 0.13 (rustls, gzip)                  | Nord Pool, Fingrid, OpenWeatherMap             |
 | Passwords           | scrypt, unicode-normalization, subtle        | Better Auth-compatible hashes (docs/adr/0002)  |
@@ -615,8 +615,8 @@ Exact versions are pinned in `Cargo.toml`. The lead approved the set on
 | tower (dev)                  | 0.5.3              | `ServiceExt::oneshot` in router tests                                                                        |
 | serde / serde_json           | 1.0.229 / 1.0.154  | Wire types. `float_roundtrip` parses numbers like JavaScript.                                                |
 | thiserror                    | 2.0.21             | Error enums with fixed text                                                                                  |
-| jiff / jiff-sqlx             | 0.2.46 / 0.2.2     | Time values with the bundled tzdb, and their SQLx encoding                                                   |
-| croner                       | 4.0.3              | Cron schedules with Jiff types                                                                               |
+| jiff / jiff-sqlx             | 1.0.3 / 1.0.0      | Time values with the bundled tzdb, and their SQLx encoding                                                   |
+| croner                       | 5.0.1              | Cron schedules with Jiff types                                                                               |
 | sqlx                         | 0.9.1              | PostgreSQL, checked macros, migrations, `#[sqlx::test]`, TLS (rustls, aws-lc-rs)                             |
 | log                          | 0.4.35             | The level type of the SQLx statement log settings; already in the graph                                      |
 | reqwest                      | 0.13.5             | Upstream requests; rustls, gzip                                                                              |
@@ -759,7 +759,7 @@ entry here.
   `YYYY-MM-DDTHH:MM:SS.sssZ`.
 - **Calendar value:** a delivery day is a local date in the user's IANA zone
   (`user_settings.timezone`, one of the 13 supported zones). `time.rs` turns
-  it into a UTC range with `Zoned::start_of_day`, so 23-hour and 25-hour days
+  it into a UTC range with `ZonedDateTime::start_of_day`, so 23-hour and 25-hour days
   are correct. The night window is a recurring local hour range, evaluated
   per instant.
 - **Duration:** a number with the unit in its name (`duration_minutes`,
@@ -797,8 +797,8 @@ without a pointer.
 ## 12. Best practices source
 
 - [Axum 0.8](https://docs.rs/axum/0.8.9/), [tower-http 0.7](https://docs.rs/tower-http/0.7.1/), [Tokio shutdown](https://tokio.rs/tokio/topics/shutdown)
-- [SQLx 0.9](https://docs.rs/sqlx/0.9.1/), [jiff-sqlx](https://docs.rs/jiff-sqlx/0.2.2/), [PostgreSQL 18](https://www.postgresql.org/docs/18/)
-- [Jiff](https://docs.rs/jiff/0.2.46/), [croner 4](https://docs.rs/croner/4.0.3/), [reqwest 0.13](https://docs.rs/reqwest/0.13.5/), [utoipa](https://docs.rs/utoipa/6.0.0/)
+- [SQLx 0.9](https://docs.rs/sqlx/0.9.1/), [jiff-sqlx](https://docs.rs/jiff-sqlx/1.0.0/), [PostgreSQL 18](https://www.postgresql.org/docs/18/)
+- [Jiff](https://docs.rs/jiff/1.0.3/), [croner 5](https://docs.rs/croner/5.0.1/), [reqwest 0.13](https://docs.rs/reqwest/0.13.5/), [utoipa](https://docs.rs/utoipa/6.0.0/)
 - [scrypt](https://docs.rs/scrypt/0.12.0/), [ECMAScript Number::toString](https://tc39.es/ecma262/#sec-numeric-types-number-tostring)
 - Upstream contracts: Nord Pool Data Portal API, [Fingrid open data](https://data.fingrid.fi/), [OpenWeatherMap One Call 3.0](https://openweathermap.org/api/one-call-3)
 - Neon: [plans](https://neon.com/docs/introduction/plans), [compute lifecycle](https://neon.com/docs/introduction/compute-lifecycle), [connection pooling](https://neon.com/docs/connect/connection-pooling), [history window](https://neon.com/docs/postgres/backup-restore/history-window)

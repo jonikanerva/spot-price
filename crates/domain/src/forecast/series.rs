@@ -265,7 +265,7 @@ fn same_local_time_days_back(
     let zoned = key
         .timestamp()
         .map_err(|_| SourceMiss::OutOfRange)?
-        .to_zoned(zone.clone());
+        .to_zoned_datetime(zone.clone());
     let date = Span::new()
         .try_days(days_back)
         .and_then(|span| zoned.date().checked_sub(span))
@@ -351,7 +351,7 @@ fn previous_published_day_at(
     let target_date = key
         .timestamp()
         .map_err(|_| SourceMiss::OutOfRange)?
-        .to_zoned(zone.clone())
+        .to_zoned_datetime(zone.clone())
         .date();
     for days_back in 1..=PREVIOUS_PUBLISHED_DAY_LOOKBACK_DAYS {
         let Ok(date) = Span::new()
