@@ -8,7 +8,7 @@ page is a short checklist.
 1. Create a Railway project from this repository.
 2. Add one service for the app. Railpack builds it from `railpack.json`
    (Rust provider). Do not pin the Railpack version; Railway selects it.
-3. The database is the Neon project `spot-price` (`STACK.md` §5). Set
+3. The database is the Neon project `spot-price-19` (`STACK.md` §5). Set
    `DATABASE_URL` to the direct Neon URL with `sslmode=verify-full`. Do not
    use the `-pooler` endpoint.
 
@@ -34,10 +34,10 @@ The Mac has no `psql`; the conda client of mise is the client. `PGOPTIONS`
 makes the session read-only:
 
 ```bash
-NEON="$(neon connection-string --project-id autumn-dream-98820540 \
+NEON="$(neon connection-string --project-id crimson-cell-39172746 \
   --database-name neondb --role-name neondb_owner | sed 's/?.*$//')?sslmode=verify-full&sslrootcert=system"
 pgc() { PGOPTIONS='-c default_transaction_read_only=on' \
-  mise x conda:postgresql@18.7 -- psql "$@"; }
+  mise x conda:postgresql@19.0 -- psql "$@"; }
 pgc "$NEON" -X -q -A -t -f - <scripts/schema-snapshot.sql \
   | diff crates/server/tests/fixtures/schema-snapshot.txt -
 pgc "$NEON" -X -q -A -t -f - <scripts/release-precheck.sql

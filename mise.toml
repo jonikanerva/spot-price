@@ -12,7 +12,7 @@ idiomatic_version_file_enable_tools = ["rust"]
 # on Neon). The digest pins the multi-platform image index; the tag is
 # for people. scripts/db.sh runs every local server from this image in an
 # Apple container; the Mac has no PostgreSQL install.
-SPOT_PRICE_PG_IMAGE = "docker.io/library/postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc"
+SPOT_PRICE_PG_IMAGE = "docker.io/library/postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
 
 [tools]
 # Node and pnpm run only the Playwright journeys and Prettier. They do not
