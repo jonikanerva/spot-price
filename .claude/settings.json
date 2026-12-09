@@ -115,7 +115,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash -c 'cmd=$(jq -r \".tool_input.command\"); if echo \"$cmd\" | grep -q \"gh pr create\"; then echo \"{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PostToolUse\\\",\\\"additionalContext\\\":\\\"PR created. Material changes require independent review: the lead invokes /codereview, which runs qa-enforcer in an isolated context. Missing required evidence blocks acceptance. The owner reserves merge.\\\"}}\"; fi'"
+            "command": "bash -c 'cmd=$(jq -r \".tool_input.command\"); if echo \"$cmd\" | grep -q \"gh pr create\"; then echo \"{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PostToolUse\\\",\\\"additionalContext\\\":\\\"PR created. Material changes require independent review: the lead starts the review as the project-manager skill states. Missing required evidence blocks acceptance. The owner reserves merge.\\\"}}\"; fi'"
           }
         ]
       }
