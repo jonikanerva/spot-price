@@ -18,7 +18,7 @@ Help a single household shift its flexible loads to the cheapest electricity in 
 
 ## Audience and environment
 
-- **Users:** one household per instance, run by a Home Assistant enthusiast who can self-host a small service.
+- **Users:** One person, the owner, uses this product. Sign-up is public, so other people can create an account. Access control therefore stays a hard line (`STACK.md` §0).
 - **Callers:** home automations and scripts that poll the REST API with an API key. A person uses the web UI only for setup.
 - **Environment:** one self-hosted service instance with its own database. Prices cover the user's Nord Pool delivery area; the forecast covers Finland only.
 - **Conditions that affect success:** Nord Pool publishes day-ahead prices once a day and can be late. Upstreams can fail. DST changes the length of a delivery day. An automation must get a clear answer in every case.

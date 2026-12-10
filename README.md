@@ -181,7 +181,7 @@ The server binary has three commands: `spot-price migrate`, `spot-price serve`, 
 
 ### Verification & governance
 
-There is no CI. During development, run `mise run light` and the tests of the changed parts. The full `mise run verify` runs once for each version to be merged; `DOCTRINE.md` P6 and P9 state who runs it and which changes need an independent `/codereview`. `STACK.md → Applicability and evidence` lists the full gate.
+There is no CI. During development, run `mise run light` and the tests of the changed parts. The full `mise run verify` runs once for each version to be merged; `DOCTRINE.md` Checks and Hard lines state who runs it and which changes need an independent `/codereview`. `STACK.md → Applicability and evidence` lists the full gate.
 
 ### Environment variables
 

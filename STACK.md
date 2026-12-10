@@ -7,9 +7,9 @@
 > PostgreSQL. Jiff represents time. There is no browser application build.
 
 This file adapts the agent-setup profile `stacks/STACK-RUST.md` (selection of
-13 October 2026) to this repository. Use it with `DOCTRINE.md` (P1–P9) and
-`CLAUDE.md`. MUST, MUST NOT, SHOULD, and MAY have the meanings in the
-doctrine. A rule of the profile that this file does not adopt is listed in
+13 October 2026) to this repository. Use it with `DOCTRINE.md` and
+`CLAUDE.md`. MUST, MUST NOT, SHOULD, and MAY have their RFC 2119 meanings.
+A rule of the profile that this file does not adopt is listed in
 §0 "Not applicable" with its reason, or in §13 as an exception. This file
 grants no authority beyond `CLAUDE.md`.
 
@@ -17,43 +17,37 @@ grants no authority beyond `CLAUDE.md`.
 
 ## 0. Project shape
 
-- **Project risk rationale:** one household's home automations depend on
-  this API to schedule flexible loads (sauna, EV, heating). A wrong or
-  missing price shifts load to an expensive hour or skips it; the cost is
-  money and comfort, not safety. Personal data is limited to one account,
-  contract settings, and API keys (`VISION.md → Persistence and Privacy
-Posture`). Price and grid data are public and can be fetched again. Most
-  failures are recoverable by a revert PR or a fix PR within minutes. The
-  database has no backup. The only restore path is the Neon history window
-  of 6 hours (§5), so a destructive migration or a database loss is the
-  main irreversible risk. Fingrid forecast vintages and weather forecasts
-  cannot be fetched again.
-- **Change risk:** `DOCTRINE.md` (introduction) decides the risk class of
-  each changed surface. High-class surfaces of this project:
-  - stored data: `migrations/`, the queries and the retention rules in
-    `crates/server/src/store/` and `crates/server/src/db.rs`, the `.sqlx/`
-    metadata, and the writes of the jobs in `crates/server/src/jobs/`;
-  - secrets, sessions, and access control: `crates/server/src/auth/`, the
-    session, account, API key, and rate limit code in
-    `crates/server/src/http/`, and the secret settings in
-    `crates/server/src/config.rs`;
-  - private data: the account, the contract settings, and the API keys
-    (`VISION.md → Persistence and Privacy Posture`), also in logs
-    (`crates/server/src/observability.rs`);
-  - spending: the call rate of the upstream APIs that need a key
-    (`crates/server/src/jobs/scheduler.rs`, `crates/server/src/upstream/`)
-    and the growth of the database against the Neon plan (§5);
-  - the release path: `railpack.json`, `RAILWAY.md`, `rust-toolchain.toml`,
-    the `migrate` and `serve` commands (`crates/server/src/main.rs`,
-    `crates/server/src/lifecycle.rs`), and the Railway and Neon settings
-    (§15);
-  - the check gates: the tasks of `mise.toml`, `scripts/`, `deny.toml`,
-    `.gitleaks.toml`, `clippy.toml`, and `.claude/settings.json`.
-
-  Every other surface has the light class, for example price math, the
-  cheapest-window answer, the forecast, the response format, the setup
-  page, the offline tools, and documents. Their golden tests stay required
-  (§14). A class does not waive a required check.
+- **Project risk rationale:** the owner's home automations depend on this
+  API to schedule flexible loads (sauna, EV, heating). A wrong or missing
+  price costs money and comfort, not safety. A revert PR or a fix PR
+  corrects most failures within minutes. The database has no backup. The
+  Neon history window of 6 hours (§5) is the only restore path. Fingrid
+  forecast vintages and weather forecasts cannot be fetched again.
+- **Hard-line surfaces** (`DOCTRINE.md` → Hard lines):
+  - Stored data that the app cannot fetch again: the Fingrid forecast
+    vintages, the weather forecasts, the account, the contract settings, and
+    the API keys. The surfaces are `migrations/`, the queries and the
+    retention rules in `crates/server/src/store/` and
+    `crates/server/src/db.rs`, the `.sqlx/` metadata, and the writes of the
+    jobs in `crates/server/src/jobs/`.
+  - Secrets and private data: `crates/server/src/auth/`, the session,
+    account, API key, and rate limit code in `crates/server/src/http/`, the
+    secret settings in `crates/server/src/config.rs`, and the private data
+    of `VISION.md → Persistence and Privacy Posture`, also in logs
+    (`crates/server/src/observability.rs`).
+  - Access control and spending: the auth checks in
+    `crates/server/src/auth/` and the session and API key checks in
+    `crates/server/src/http/`, because sign-up is public; the call rate of
+    the upstream APIs that need a key (`crates/server/src/jobs/scheduler.rs`,
+    `crates/server/src/upstream/`); and the growth of the database against
+    the Neon plan (§5).
+  - The release path and its checks: `railpack.json`, `RAILWAY.md`,
+    `rust-toolchain.toml`, the `migrate` and `serve` commands
+    (`crates/server/src/main.rs`, `crates/server/src/lifecycle.rs`), the
+    Railway and Neon settings (§15), and the check gates: the tasks of
+    `mise.toml`, `scripts/`, `deny.toml`, `.gitleaks.toml`, `clippy.toml`,
+    and `.claude/settings.json`.
+- A hard line is about the consequence, not the file path.
 
 - **Shape:** one Rust service in a three-crate workspace. The setup page is
   one HTML document with one inline script, rendered once at start-up.
@@ -61,10 +55,11 @@ Posture`). Price and grid data are public and can be fetched again. Most
   query validation, store read, domain calculation, JSON writer; (2) the
   day-ahead price fetch job. Blocking work (scrypt, the forecast fit) runs on
   the blocking pool, not on async request tasks.
-- **Applicable states:** API answers are a typed success or a typed error.
-  When Nord Pool has not published, the answer is `available: false` or
-  `404`, never an estimate. The setup page handles awaiting first data,
-  success, empty, signed out, and error.
+- **Applicable states:** Handle the loading, empty, and error states the
+  owner can meet in that view. API answers are a typed success or a typed
+  error. When Nord Pool has not published, the answer is `available: false`
+  or `404`, never an estimate. The setup page also has an awaiting-first-data
+  state and a signed-out state.
 - **Reason for Rust:** owner decision (2026-10-14) to align with the owner's
   other Rust services on Railway (mastofeed, commute, caltodo, psstore,
   weather) and to reduce memory use.
@@ -306,8 +301,8 @@ on the blocking pool behind a semaphore of two.
   `scan:secrets`, `scan:deps`, build, test, and e2e, in this order. It stops
   at the first failed step. The Playwright journeys are part of `verify`.
   All steps of one `verify` run share one test server.
-- **Fast check:** `mise run light`, for development (`DOCTRINE.md` P6). It
-  runs format-check, lint, a syntax check of `scripts/*.sh`,
+- **Fast check:** `mise run light`, for development (`DOCTRINE.md` →
+  Checks). It runs format-check, lint, a syntax check of `scripts/*.sh`,
   `scripts/db-lock-test.sh`, `scripts/db-service-test.sh` (the service check
   of `scripts/db.sh` against a stub `container` program), and the nextest
   tests that need no database and end fast: the unit tests of the three
@@ -323,7 +318,7 @@ on the blocking pool behind a semaphore of two.
   `mise run light` and one database task outside the sandbox, for example
   `mise run sqlx:check`. A change to a query, a migration, a store, an HTTP route,
   the forecast, or the offline tools also needs `mise run test` before
-  review, because `light` leaves out the database tests and the tools tests.
+  the full check, because `light` leaves out the database tests and the tools tests.
 - **Local services:** the database tasks (`dev`, `test`, `e2e`, `sqlx:*`,
   `verify`, `db:*`, and `setup`) need the service of the Apple `container`
   tool and a PostgreSQL server in a container. Each task starts a stopped
@@ -341,7 +336,7 @@ on the blocking pool behind a semaphore of two.
   `db:start` / `db:stop` (keep the dev server running / stop it), `db:info`,
   `db:psql`, `db:dump`, `db:restore`, `db:clone`, `db:reset` (dev data), and
   `db:gc` (the clean-up now, and the kept test servers of the worktree).
-- **Dependency freshness check** (`DOCTRINE.md` P7, read-only): run
+- **Dependency freshness check** (`DOCTRINE.md` → Dependencies, read-only): run
   `cargo update --dry-run --verbose`, `pnpm outdated --recursive`, and
   `mise outdated --bump`. Each crate pin in `Cargo.toml` is exact, so also
   compare each direct crate with its latest stable release on crates.io.
@@ -492,8 +487,8 @@ failure is a missing environment, not a pass.
 | Cold start | Ready within 2 s, excluding migrations                                                       |
 | Memory     | Container limit 375 MB (Railway setting). scrypt uses at most 64 MiB (two hashes at 32 MiB). |
 
-The PR of the port records the measurements. Do not raise a budget to fit a
-result.
+Targets. Measure one when the request, `VISION.md`, or a §14 check names it.
+Do not raise a budget to fit a result.
 
 API requests have no latency budget. The owner decided this on 2026-11-16
 (#188): the only callers are the owner's home automations, which poll a
@@ -872,32 +867,42 @@ without a pointer.
 
 ## 13. Scoped exceptions
 
-| Rule / scope                                                                                                                                                                   | Reason and consequences                                                                                                                                                                                                                                                                                                                             | Compensating evidence                                                                                                          | Lead / reviewer / approval                                                             | Expiry or reassessment                                                                      |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Profile §15 build isolation: Railpack gives every Railway service variable, including `DATABASE_URL` and the upstream keys, to every build command and dependency build script | `railpack.json` sets `"secrets": []` for the install and build steps. The Railpack documentation says that this limits the secrets of a step, but the owner's other services found that it limits only cache invalidation. This file assumes that every build step can see every variable. The same applies to the owner's other Railpack services. | Committed `Cargo.lock` with `--locked`; cargo-deny (sources, bans, advisories); a small dependency set with a reason each (§6) | Lead; approved by the independent reviewer of the port PR (2026-10-14, review round 2) | When a dependency with a build script or proc macro is added, or on a supply-chain advisory |
-| Profile §15 dependency-aware readiness: `/health` checks only `SELECT 1`                                                                                                       | The TypeScript contract of `/health` stays. The start command runs `migrate` first, so a broken database stops the deploy before traffic moves.                                                                                                                                                                                                     | Migration and health tests; §15 healthcheck                                                                                    | Lead; approved by the independent reviewer of the port PR (2026-10-14, review round 2) | When the service gets another dependency that a deploy must check                           |
-| Forecast parity: values before rounding differ from V8 by a few ULPs                                                                                                           | Rust uses the platform maths library for `asinh`, `sinh`, `exp`, `sin`, `cos`. A residual exactly on a band edge can flip the observed band coverage of the offline regeneration.                                                                                                                                                                   | Golden tests: relative tolerance 1e-9 before rounding, exact after rounding; the band-edge count is asserted                   | Lead; approved by the independent reviewer of the port PR (2026-10-14, review round 2) | When the bands are calibrated and shipped                                                   |
+Do not weaken a rule or check to make a change pass. Only the owner approves
+an exception. Record each lasting exception as one row. No ADR is required.
+
+| Rule or check (scope)                                                                                                                                                          | Reason (substitute evidence, approving PR)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Expiry or reassessment condition                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Profile §15 build isolation: Railpack gives every Railway service variable, including `DATABASE_URL` and the upstream keys, to every build command and dependency build script | `railpack.json` sets `"secrets": []` for the install and build steps. The Railpack documentation says that this limits the secrets of a step, but the owner's other services found that it limits only cache invalidation. This file assumes that every build step can see every variable. The same applies to the owner's other Railpack services. Substitute evidence: committed `Cargo.lock` with `--locked`; cargo-deny (sources, bans, advisories); a small dependency set with a reason each (§6). Approved in the Rust port PR (2026-10-14, review round 2). | When a dependency with a build script or proc macro is added, or on a supply-chain advisory |
+| Profile §15 dependency-aware readiness: `/health` checks only `SELECT 1`                                                                                                       | The TypeScript contract of `/health` stays. The start command runs `migrate` first, so a broken database stops the deploy before traffic moves. Substitute evidence: migration and health tests; §15 healthcheck. Approved in the Rust port PR (2026-10-14, review round 2).                                                                                                                                                                                                                                                                                        | When the service gets another dependency that a deploy must check                           |
+| Forecast parity: values before rounding differ from V8 by a few ULPs                                                                                                           | Rust uses the platform maths library for `asinh`, `sinh`, `exp`, `sin`, `cos`. A residual exactly on a band edge can flip the observed band coverage of the offline regeneration. Substitute evidence: golden tests with relative tolerance 1e-9 before rounding and exact values after rounding; the band-edge count is asserted. Approved in the Rust port PR (2026-10-14, review round 2).                                                                                                                                                                       | When the bands are calibrated and shipped                                                   |
 
 ---
 
 ## 14. Applicability and evidence
 
-`DOCTRINE.md` P6 and P9 state which checks run during development, and who
-runs the full `mise run verify` once on the version to be merged against the
-current base. Missing or failed mandatory local evidence blocks merge. There
-is no CI.
+Evidence for a change is these checks and a test of the promised behaviour
+(`DOCTRINE.md` → Checks). Run the fast check while you work. Run the full
+check once on the version to merge: the required CI run named here, or
+`$VERIFY_CMD`. A failed or missing required check blocks the merge. An
+unavailable tool is a gap, not a pass.
 
-| Doctrine / applicability      | Required evidence                                                                                                        | Environment / gap                                                                                           |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| P1, P6: each task             | Criteria, failures, assumptions, check mapping in the PR                                                                 | Lead records; independent review as P9 requires                                                             |
-| P2–P4: types and dependencies | Clippy, cargo-deny, cargo-shear; dependency reasons (§6); crate boundary                                                 | Purity inside the domain crate is review-only                                                               |
-| P3, P5: API contract          | HTTP golden replay; `contract:check`; OpenAPI comparison                                                                 | Golden files come from one TypeScript commit                                                                |
-| P5: data meaning              | Domain golden files (price math, local days, queries, forecast)                                                          | Forecast tolerance (§13)                                                                                    |
-| P5–P7: storage                | `sqlx:check`; migration tests (TS schema, empty, repeat, partial ledger, failure kinds); snapshot; precheck; store tests | PostgreSQL 19.0 test server (Apple container); production: PostgreSQL 19 on Neon with `sslmode=verify-full` |
-| P3, P7: security              | Gitleaks; cargo-deny; `pnpm audit`; password vector tests; session expiry, renewal, sign-out, and Origin tests           | Scanners do not prove authorization                                                                         |
-| P5–P7: browser                | Playwright journeys against the Rust binary                                                                              | Chromium only; no axe check                                                                                 |
-| P7: release                   | Before merge: Railpack plan; owner-run schema snapshot and precheck when §15 asks for them. After release: §15 checks    | A local macOS build is not the Linux artifact                                                               |
-| P9: material change           | Independent review; for a change with a high-class part, the reviewer runs the one full `mise run verify`                | Separate reviewer context                                                                                   |
+- **Fast check:** `mise run light` (§3).
+- **Full check:** `mise run verify`. There is no CI. `verify` includes the
+  Playwright journeys (Chromium only; no axe check).
+- **Security:** Gitleaks (`scan:secrets`), cargo-deny (`scan:deps`), and
+  `pnpm audit`, all in `mise run verify`. Scanners do not prove
+  authorization.
+- **Interfaces and journeys:** the HTTP golden replay, `contract:check`,
+  `sqlx:check`, and the migration tests, all in `mise run verify`. The
+  golden files come from one TypeScript commit (Golden files below). The
+  test server runs PostgreSQL 19.0 in an Apple container; production runs
+  PostgreSQL 19 on Neon with `sslmode=verify-full`. Run a journey check when
+  the request or `VISION.md` names a journey.
+- **Release:** before merge, the Railpack plan after a change to a manifest
+  or to `railpack.json` (§15), and the owner-run schema snapshot and
+  precheck when §15 asks for them. After release, the
+  deployed version and the §15 post-release checks. A local macOS build is
+  not the Linux artifact.
 
 ### Golden files
 
@@ -917,8 +922,7 @@ change is a contract change.
 
 The release is one always-on Railway service (`spot-price` in project
 `calmdonut`, environment `production`, 1 replica) built by Railpack from
-`railpack.json`. Each merge to `main` deploys automatically. The owner
-reserves merge (`CLAUDE.md`).
+`railpack.json`. Each merge to `main` deploys automatically.
 
 ### Build and start (in the repository)
 
@@ -1082,7 +1086,7 @@ and an API key.
   the repository in a `fix/` PR. When the new image breaks the running
   service, fix it with a revert PR or a fix PR (Rollback and recovery).
 
-- **Dependencies:** apply `DOCTRINE.md` P7. The minimum release age is 1440
+- **Dependencies:** follow `DOCTRINE.md` → Dependencies. The minimum release age is 1440
   minutes. `pnpm-workspace.yaml` enforces it for npm packages. For crates and
   mise tools, check the release date by hand during the freshness check.
   Exclude a version from the age rule only for a security fix. These pins

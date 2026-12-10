@@ -51,7 +51,7 @@ export default defineConfig({
   outputDir: OUTPUT_DIR,
   forbidOnly: true,
   timeout: 30_000,
-  // A failure is investigated, never retried away (DOCTRINE.md P6).
+  // A failure is investigated, never retried away (DOCTRINE.md Checks).
   retries: 0,
   // The journeys sign in 10 times. The server allows one client address 10
   // sign-ins per 15 minutes, so a new sign-in needs a new server process.
