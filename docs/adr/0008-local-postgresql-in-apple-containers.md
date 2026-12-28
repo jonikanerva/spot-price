@@ -44,6 +44,15 @@ away without a manual step.
 7. `.claude/settings.json` lists the database tasks in
    `sandbox.excludedCommands`, because the `container` tool needs XPC.
 
+### Docker on Linux, 2026-12-28
+
+The owner approved Linux with Docker as a development environment next to
+the Mac, as in the project telemetry (its ADR 0017). `scripts/db.sh` uses
+Apple `container` when it is installed, else Docker, with the same rules. An
+installed tool that does not work is a failure: a silent change to the other
+tool would show an empty dev database, because each tool has its own volumes.
+Copy dev data between machines with `db:dump` and `db:restore`.
+
 ## Alternatives
 
 - Keep three scripts and align only their interfaces: less work now, but

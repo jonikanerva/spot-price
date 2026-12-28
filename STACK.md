@@ -137,9 +137,10 @@ Install mise and rustup. Then run in the repository root:
 mise trust && mise run setup
 ```
 
-Install the Apple `container` tool 1.0.0 or later. The database tasks start
-its service when it is stopped (§3). The Mac has no PostgreSQL install: every
-local server runs in an Apple container (§3). `rust-toolchain.toml` owns the Rust version.
+On an Apple silicon Mac, install the Apple `container` tool 1.0.0 or later.
+The database tasks start its service when it is stopped (§3). On Linux,
+install Docker. No machine needs a PostgreSQL install: every local server
+runs in a container (§3). `rust-toolchain.toml` owns the Rust version.
 `SPOT_PRICE_PG_IMAGE` in `mise.toml` owns the PostgreSQL image. `mise.toml`
 owns the other tools: Node, pnpm, sqlx-cli 0.9.1,
 cargo-deny, cargo-nextest, cargo-shear, and Gitleaks.
@@ -320,9 +321,11 @@ on the blocking pool behind a semaphore of two.
   the forecast, or the offline tools also needs `mise run test` before
   the full check, because `light` leaves out the database tests and the tools tests.
 - **Local services:** the database tasks (`dev`, `test`, `e2e`, `sqlx:*`,
-  `verify`, `db:*`, and `setup`) need the service of the Apple `container`
-  tool and a PostgreSQL server in a container. Each task starts a stopped
-  service itself with `container system start --enable-kernel-install`,
+  `verify`, `db:*`, and `setup`) need a container tool and a PostgreSQL
+  server in a container. They use Apple `container` when it is installed,
+  else Docker. An installed tool that does not work is a failure; the task
+  does not change to the other one. A Docker that does not run is a failure.
+  Each task starts a stopped service of Apple `container` itself with `container system start --enable-kernel-install`,
   without a question, and leaves it running. Each task then starts its
   server, waits until PostgreSQL answers, and removes what "Local PostgreSQL"
   below states. Each worktree and each test run has its own server. An agent
@@ -356,8 +359,8 @@ on the blocking pool behind a semaphore of two.
   service. A sandbox that blocks them gives no result; that is a gap, not a
   pass.
 
-**Local PostgreSQL.** `scripts/db.sh` runs every local server in an Apple
-container of `SPOT_PRICE_PG_IMAGE`. The tasks start and remove the servers
+**Local PostgreSQL.** `scripts/db.sh` runs every local server in a container
+of `SPOT_PRICE_PG_IMAGE`: Apple `container` on the Mac, Docker on Linux. The tasks start and remove the servers
 themselves, so a developer or an agent runs only `dev`, `test`, `e2e`,
 `sqlx:*`, or `verify`. Agents and people never start, stop, or remove the
 containers or volumes by hand.
@@ -895,7 +898,7 @@ unavailable tool is a gap, not a pass.
 - **Interfaces and journeys:** the HTTP golden replay, `contract:check`,
   `sqlx:check`, and the migration tests, all in `mise run verify`. The
   golden files come from one TypeScript commit (Golden files below). The
-  test server runs PostgreSQL 19.0 in an Apple container; production runs
+  test server runs PostgreSQL 19.0 in a local container; production runs
   PostgreSQL 19 on Neon with `sslmode=verify-full`. Run a journey check when
   the request or `VISION.md` names a journey.
 - **Release:** before merge, the Railpack plan after a change to a manifest
@@ -1069,12 +1072,12 @@ and an API key.
 
 - **Infrastructure:**
 
-  | Component      | Production                                                                                                          | Test and local                                                                     | How to read the version                                                                                               |
-  | -------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-  | PostgreSQL     | 19.0 on Neon (project `spot-price`, `aws-eu-central-1`, Free plan; read 2026-11-29); Neon applies the minor updates | Image `postgres:19.0` in an Apple container (`SPOT_PRICE_PG_IMAGE` in `mise.toml`) | Production: `neon projects get crimson-cell-39172746` (`pg_version`) or `SELECT version()`. Test: `mise run db:info`. |
-  | Source builder | Railpack; Railway selects the version                                                                               | Not used                                                                           | The Railway build log                                                                                                 |
-  | Runtime image  | Railpack runtime image; Railway selects the version                                                                 | Not used                                                                           | The Railway build log                                                                                                 |
-  | Rust toolchain | 1.100.1 (`rust-toolchain.toml`)                                                                                     | 1.100.1                                                                            | `rust-toolchain.toml`                                                                                                 |
+  | Component      | Production                                                                                                          | Test and local                                                                    | How to read the version                                                                                               |
+  | -------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+  | PostgreSQL     | 19.0 on Neon (project `spot-price`, `aws-eu-central-1`, Free plan; read 2026-11-29); Neon applies the minor updates | Image `postgres:19.0` in a local container (`SPOT_PRICE_PG_IMAGE` in `mise.toml`) | Production: `neon projects get crimson-cell-39172746` (`pg_version`) or `SELECT version()`. Test: `mise run db:info`. |
+  | Source builder | Railpack; Railway selects the version                                                                               | Not used                                                                          | The Railway build log                                                                                                 |
+  | Runtime image  | Railpack runtime image; Railway selects the version                                                                 | Not used                                                                          | The Railway build log                                                                                                 |
+  | Rust toolchain | 1.100.1 (`rust-toolchain.toml`)                                                                                     | 1.100.1                                                                           | `rust-toolchain.toml`                                                                                                 |
 
   Keep test and production PostgreSQL on the same major version (§5).
 
