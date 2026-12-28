@@ -284,7 +284,7 @@ fn attenuation_of(nsr: f64) -> f64 {
 /// `a / b`; `None` when either is missing or `|b|` is below 1e-12.
 fn ratio_or_null(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     let (a, b) = (a?, b?);
-    (b.abs() >= 1e-12).then(|| a / b)
+    (b.abs() >= 1e-12).then_some(a / b)
 }
 
 fn bucket_metrics(

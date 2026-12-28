@@ -199,7 +199,7 @@ pub fn pooled_mae(
                 clippy::cast_precision_loss,
                 reason = "a target count is far below 2^53"
             )]
-            mae: (targets > 0).then(|| sum / targets as f64),
+            mae: (targets > 0).then_some(sum / targets as f64),
             targets,
         })
         .collect()

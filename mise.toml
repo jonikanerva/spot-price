@@ -12,18 +12,18 @@ idiomatic_version_file_enable_tools = ["rust"]
 # on Neon). The digest pins the multi-platform image index; the tag is
 # for people. scripts/db.sh runs every local server from this image in a
 # container: Apple `container` on the Mac, Docker on Linux.
-SPOT_PRICE_PG_IMAGE = "docker.io/library/postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
+SPOT_PRICE_PG_IMAGE = "docker.io/library/postgres:19.0@sha256:a3b48114862b375a73475637947e96ac529f8833eb805f85e9b3c7257e5f03e8"
 
 [tools]
 # Node and pnpm run only the Playwright journeys and Prettier. They do not
 # ship in the production image.
-node = "26.13.1"
-pnpm = "12.23.0"
+node = "26.15.1"
+pnpm = "12.31.0"
 # Keep the options equal to the pin of the owner's other projects; a different
 # option set makes mise reinstall the tool on every project switch.
 "cargo:sqlx-cli" = { version = "0.9.1", default-features = false, features = "postgres,rustls", locked = true }
-cargo-deny = "0.22.2"
-"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
+cargo-deny = "0.22.3"
+"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.154"
 "github:Boshen/cargo-shear" = "1.14.1"
 gitleaks = "8.30.1"
 

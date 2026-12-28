@@ -7,7 +7,7 @@ resolver = "3"
 # crates/server/Cargo.toml repeats these values for Railpack. Keep them equal.
 [workspace.package]
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 publish = false
 license = "LicenseRef-Proprietary"
 
@@ -18,38 +18,38 @@ license = "LicenseRef-Proprietary"
 # The path dependency has a version, so cargo-deny does not see a wildcard.
 spot-price-domain = { path = "crates/domain", version = "=0.1.0" }
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
-croner = { version = "=5.0.1", default-features = false, features = ["std", "jiff"] }
+croner = { version = "=5.1.2", default-features = false, features = ["std", "jiff"] }
 futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
-jiff = { version = "=1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
+jiff = { version = "=1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 jiff-sqlx = { version = "=1.0.0", default-features = false, features = ["postgres"] }
 # The level type of the SQLx statement log settings. Already in the graph
 # through sqlx.
 log = { version = "=0.4.35", default-features = false }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "gzip", "query"] }
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 # `float_roundtrip` parses each number to the nearest double, like JavaScript.
-serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 # `tls-rustls-aws-lc-rs`: TLS to PostgreSQL when the server offers it, with
 # the rustls provider of reqwest; a second provider makes `sslmode=verify-ca`
 # panic. Production uses `sslmode=verify-full` (STACK.md §5). `sqlx-toml` reads crates/server/sqlx.toml, which maps
 # TIMESTAMPTZ to Jiff.
 sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate", "json", "sqlx-toml", "tls-rustls-aws-lc-rs"] }
-thiserror = "=2.0.21"
-tokio = { version = "=1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
+thiserror = "=2.0.24"
+tokio = { version = "=1.55.0", features = ["rt-multi-thread", "net", "time", "sync", "macros", "signal"] }
 tower = { version = "=0.5.3", default-features = false, features = ["util"] }
 # reqwest 0.13.5 still brings tower-http 0.6, so the graph has two copies until
 # a reqwest release moves to 0.7 (STACK.md §6).
 tower-http = { version = "=0.7.1", default-features = false, features = ["catch-panic", "set-header"] }
-tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
-tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["registry", "std"] }
+tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "=0.3.24", default-features = false, features = ["registry", "std"] }
 # http-server
 # Random bytes of session tokens, API keys, ids, and password salts. Already
 # in the graph through the RustCrypto crates.
-getrandom = { version = "=0.4.3", default-features = false, features = ["std"] }
+getrandom = { version = "=0.4.4", default-features = false, features = ["std"] }
 # The Better Auth password hash: scrypt N=16384, r=16, p=1, 64 bytes.
 scrypt = { version = "=0.12.0", default-features = false }
 # The SHA-256 hash of a stored session token. Already in the graph (scrypt).
-sha2 = { version = "=0.11.2", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false }
 # Constant-time comparison of a password hash.
 subtle = { version = "=2.6.1", default-features = false, features = ["std"] }
 # NFKC normalization of a password, like `String.prototype.normalize`.

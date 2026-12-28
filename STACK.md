@@ -115,8 +115,8 @@ STACK.md  VISION.md  DOCTRINE.md  CLAUDE.md
 
 ## 1. Language & Runtime
 
-- **Language:** Rust 1.100.1, edition 2024, pinned in `rust-toolchain.toml`
-  with rustfmt and Clippy. `rust-version = "1.100"` in the workspace; the
+- **Language:** Rust 1.101.0, edition 2024, pinned in `rust-toolchain.toml`
+  with rustfmt and Clippy. `rust-version = "1.101"` in the workspace; the
   server crate repeats it (§15, Railpack).
 - **Runtime:** a native Linux binary in the Railpack runtime image. A local
   macOS build does not validate the Linux artifact.
@@ -671,24 +671,24 @@ Exact versions are pinned in `Cargo.toml`. The lead approved the set on
 | Dependency                   | Version            | Why it earns its place                                                                                       |
 | ---------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
 | axum                         | 0.8.9              | HTTP routing and extraction                                                                                  |
-| tokio                        | 1.54.1             | Async runtime, timers, signals, blocking pool                                                                |
+| tokio                        | 1.55.0             | Async runtime, timers, signals, blocking pool                                                                |
 | tower-http                   | 0.7.1              | `CatchPanicLayer`, header layers. reqwest 0.13.5 still brings 0.6.11: two copies until reqwest moves to 0.7. |
 | tower (dev)                  | 0.5.3              | `ServiceExt::oneshot` in router tests                                                                        |
-| serde / serde_json           | 1.0.229 / 1.0.154  | Wire types. `float_roundtrip` parses numbers like JavaScript.                                                |
-| thiserror                    | 2.0.21             | Error enums with fixed text                                                                                  |
-| jiff / jiff-sqlx             | 1.0.3 / 1.0.0      | Time values with the bundled tzdb, and their SQLx encoding                                                   |
-| croner                       | 5.0.1              | Cron schedules with Jiff types                                                                               |
+| serde / serde_json           | 1.0.230 / 1.0.157  | Wire types. `float_roundtrip` parses numbers like JavaScript.                                                |
+| thiserror                    | 2.0.24             | Error enums with fixed text                                                                                  |
+| jiff / jiff-sqlx             | 1.1.1 / 1.0.0      | Time values with the bundled tzdb, and their SQLx encoding                                                   |
+| croner                       | 5.1.2              | Cron schedules with Jiff types                                                                               |
 | sqlx                         | 0.9.1              | PostgreSQL, checked macros, migrations, `#[sqlx::test]`, TLS (rustls, aws-lc-rs)                             |
 | log                          | 0.4.35             | The level type of the SQLx statement log settings; already in the graph                                      |
 | reqwest                      | 0.13.5             | Upstream requests; rustls, gzip                                                                              |
 | futures-util                 | 0.3.34             | `catch_unwind` for jobs; already in the graph                                                                |
-| tracing / tracing-subscriber | 0.1.44 / 0.3.23    | Structured logs; the formatter is first-party (§8)                                                           |
+| tracing / tracing-subscriber | 0.1.45 / 0.3.24    | Structured logs; the formatter is first-party (§8)                                                           |
 | utoipa / utoipa-axum         | 6.0.0 / 0.3.0      | OpenAPI 3.1 document of the routes                                                                           |
 | scrypt                       | 0.12.0             | Better Auth password hashes (N=16384, r=16, p=1, 64 bytes)                                                   |
 | unicode-normalization        | 0.1.26             | NFKC of a password, like `String.prototype.normalize`                                                        |
 | subtle                       | 2.6.1              | Constant-time comparison of a password hash                                                                  |
-| sha2                         | 0.11.2             | SHA-256 of a stored session token                                                                            |
-| getrandom                    | 0.4.3              | Random tokens, API keys, ids, and salts                                                                      |
+| sha2                         | 0.11.3             | SHA-256 of a stored session token                                                                            |
+| getrandom                    | 0.4.4              | Random tokens, API keys, ids, and salts                                                                      |
 | @playwright/test (dev, Node) | see `package.json` | Browser journeys                                                                                             |
 | prettier (dev, Node)         | see `package.json` | Format check of Markdown, JSON, YAML, and e2e TypeScript                                                     |
 
@@ -859,7 +859,7 @@ without a pointer.
 
 - [Axum 0.8](https://docs.rs/axum/0.8.9/), [tower-http 0.7](https://docs.rs/tower-http/0.7.1/), [Tokio shutdown](https://tokio.rs/tokio/topics/shutdown)
 - [SQLx 0.9](https://docs.rs/sqlx/0.9.1/), [jiff-sqlx](https://docs.rs/jiff-sqlx/1.0.0/), [PostgreSQL 19](https://www.postgresql.org/docs/19/)
-- [Jiff](https://docs.rs/jiff/1.0.3/), [croner 5](https://docs.rs/croner/5.0.1/), [reqwest 0.13](https://docs.rs/reqwest/0.13.5/), [utoipa](https://docs.rs/utoipa/6.0.0/)
+- [Jiff](https://docs.rs/jiff/1.1.1/), [croner 5](https://docs.rs/croner/5.1.2/), [reqwest 0.13](https://docs.rs/reqwest/0.13.5/), [utoipa](https://docs.rs/utoipa/6.0.0/)
 - [scrypt](https://docs.rs/scrypt/0.12.0/), [ECMAScript Number::toString](https://tc39.es/ecma262/#sec-numeric-types-number-tostring)
 - Upstream contracts: Nord Pool Data Portal API, [Fingrid open data](https://data.fingrid.fi/), [OpenWeatherMap One Call 3.0](https://openweathermap.org/api/one-call-3)
 - Neon: [plans](https://neon.com/docs/introduction/plans), [compute lifecycle](https://neon.com/docs/introduction/compute-lifecycle), [connection pooling](https://neon.com/docs/connect/connection-pooling), [history window](https://neon.com/docs/postgres/backup-restore/history-window)
@@ -932,7 +932,7 @@ The release is one always-on Railway service (`spot-price` in project
 | Item          | Value                                                                                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Builder       | Railpack, Rust provider (`"provider": "rust"`: the root also has `package.json`)                                                                        |
-| Toolchain     | Rust 1.100.1 from `rust-toolchain.toml`                                                                                                                 |
+| Toolchain     | Rust 1.101.0 from `rust-toolchain.toml`                                                                                                                 |
 | Build         | One command: remove the old binary, `SQLX_OFFLINE=true cargo build --release --locked --package spot-price-server`, copy it to `bin/`                   |
 | Caches        | `cargo_registry`, `cargo_git`, `cargo_target` (`"type": "locked"`: one build at a time)                                                                 |
 | Image content | `bin/spot-price` only                                                                                                                                   |
@@ -1027,7 +1027,7 @@ info --show-plan .` after a change to a manifest or to `railpack.json`.
    - `BETTER_AUTH_URL` is exactly `https://spot.calmdonut.com`: no trailing
      slash, no path. The `Origin` check compares it byte for byte.
 
-3. Merge. Watch the build log: the Railpack version, Rust 1.100.1, the
+3. Merge. Watch the build log: the Railpack version, Rust 1.101.0, the
    offline build, `migrations are up to date`, and a passing healthcheck.
 4. Run the post-release checks.
 
@@ -1077,7 +1077,7 @@ and an API key.
   | PostgreSQL     | 19.0 on Neon (project `spot-price`, `aws-eu-central-1`, Free plan; read 2026-11-29); Neon applies the minor updates | Image `postgres:19.0` in a local container (`SPOT_PRICE_PG_IMAGE` in `mise.toml`) | Production: `neon projects get crimson-cell-39172746` (`pg_version`) or `SELECT version()`. Test: `mise run db:info`. |
   | Source builder | Railpack; Railway selects the version                                                                               | Not used                                                                          | The Railway build log                                                                                                 |
   | Runtime image  | Railpack runtime image; Railway selects the version                                                                 | Not used                                                                          | The Railway build log                                                                                                 |
-  | Rust toolchain | 1.100.1 (`rust-toolchain.toml`)                                                                                     | 1.100.1                                                                           | `rust-toolchain.toml`                                                                                                 |
+  | Rust toolchain | 1.101.0 (`rust-toolchain.toml`)                                                                                     | 1.101.0                                                                           | `rust-toolchain.toml`                                                                                                 |
 
   Keep test and production PostgreSQL on the same major version (§5).
 
