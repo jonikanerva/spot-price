@@ -10,8 +10,8 @@ idiomatic_version_file_enable_tools = ["rust"]
 # The only PostgreSQL version setting of the local servers (STACK.md §3 and
 # §15 Infrastructure). The major version follows production (PostgreSQL 19
 # on Neon). The digest pins the multi-platform image index; the tag is
-# for people. scripts/db.sh runs every local server from this image in an
-# Apple container; the Mac has no PostgreSQL install.
+# for people. scripts/db.sh runs every local server from this image in a
+# container: Apple `container` on the Mac, Docker on Linux.
 SPOT_PRICE_PG_IMAGE = "docker.io/library/postgres:19.0@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
 
 [tools]
@@ -27,8 +27,8 @@ cargo-deny = "0.22.2"
 "github:Boshen/cargo-shear" = "1.14.1"
 gitleaks = "8.30.1"
 
-# Local PostgreSQL (STACK.md §3). scripts/db.sh starts every server in an
-# Apple container. The tests, the e2e journeys, and the query checks get a new
+# Local PostgreSQL (STACK.md §3). scripts/db.sh starts every server in a
+# container. The tests, the e2e journeys, and the query checks get a new
 # test server per run and set DATABASE_URL to it, so a DATABASE_URL in the
 # shell or in .env.local cannot reach them. `dev` uses the dev server of this
 # worktree unless SPOT_PRICE_DATABASE_URL is set.

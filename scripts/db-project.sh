@@ -79,7 +79,7 @@ project_command() { # $1 = e2e
     --command="CREATE DATABASE $E2E_DATABASE"
   url="${DATABASE_URL%/*}/$E2E_DATABASE"
   DATABASE_URL="$url" LOG_FORMAT=text "$run_dir/spot-price" migrate
-  container exec --interactive "$container_name" psql --quiet --no-psqlrc --username=postgres \
+  "$RUNTIME" exec --interactive "$container_name" psql --quiet --no-psqlrc --username=postgres \
     --dbname="$E2E_DATABASE" -v ON_ERROR_STOP=1 <"$ROOT/e2e/seed.sql"
   # A port that was free a moment ago. Playwright fails on a port in use; it
   # never talks to a server of another run.

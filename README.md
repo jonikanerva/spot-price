@@ -131,7 +131,7 @@ Finland (FI), Sweden (SE1-SE4), Norway (NO1-NO5), Denmark (DK1-DK2), Estonia (EE
 
 ### Prerequisites
 
-Install [mise](https://mise.jdx.dev), [rustup](https://rustup.rs), and the Apple [`container`](https://github.com/apple/container/releases) tool 1.0.0 or later on an Apple silicon Mac. The database tasks start the service of `container` when it is stopped. `rust-toolchain.toml` pins Rust. `mise.toml` pins the PostgreSQL image (`SPOT_PRICE_PG_IMAGE`) and the other tools: Node and pnpm (Playwright and Prettier only), sqlx-cli, cargo-deny, cargo-nextest, cargo-shear, and Gitleaks. Do not install PostgreSQL on the Mac. Docker, Colima, and OrbStack are not needed.
+Install [mise](https://mise.jdx.dev), [rustup](https://rustup.rs), and a container tool: the Apple [`container`](https://github.com/apple/container/releases) tool 1.0.0 or later on an Apple silicon Mac, or Docker on Linux. The database tasks start the service of Apple `container` when it is stopped; Docker must run. `rust-toolchain.toml` pins Rust. `mise.toml` pins the PostgreSQL image (`SPOT_PRICE_PG_IMAGE`) and the other tools: Node and pnpm (Playwright and Prettier only), sqlx-cli, cargo-deny, cargo-nextest, cargo-shear, and Gitleaks. Do not install PostgreSQL. The Mac does not need Docker, Colima, or OrbStack.
 
 ### Setup
 
@@ -146,7 +146,7 @@ Keep local settings in `.env.local`, not `.env`: the SQLx query macros read ever
 
 ### Local PostgreSQL
 
-Every local PostgreSQL server runs in an Apple container (`scripts/db.sh`, `STACK.md` §3). You do not start or stop a database yourself: `mise run dev` starts the dev database of the worktree and stops it at exit, and each test task starts its own test database and removes it at the end. Do not start or remove the containers by hand.
+Every local PostgreSQL server runs in a container (`scripts/db.sh`, `STACK.md` §3). You do not start or stop a database yourself: `mise run dev` starts the dev database of the worktree and stops it at exit, and each test task starts its own test database and removes it at the end. Do not start or remove the containers by hand.
 
 - **Dev server:** one per worktree. The data stays in a named volume between runs. `mise run db:info` shows its port, database, and password file. `mise run db:start` keeps it running, for example for a database tool, until `mise run db:stop`.
 - **Service address:** `mise run dev` serves each worktree on its own port, not on 3000. It prints the address, and `mise run db:info` shows it. `mise run smoke` uses it. Set both `PORT` and `BETTER_AUTH_URL` in `.env.local` to choose another address.
@@ -154,7 +154,7 @@ Every local PostgreSQL server runs in an Apple container (`scripts/db.sh`, `STAC
 - **Clean-up:** each task first removes the test servers of ended runs and the dev data of removed worktrees. Before you move a worktree, write its data with `mise run db:dump <file>`.
 - **Keep a failed run:** `SPOT_PRICE_DB_KEEP=failed mise run test` keeps the server and its log; `mise run db:gc` removes it.
 - **Copy dev data:** `mise run db:clone <path of another worktree>`, `db:restore <file>`, and `db:reset` replace the dev database. They first write the old database to `.tmp/db/backups/`. `db:dump <file>` writes a `pg_dump` archive.
-- **Sandbox:** the database tasks need the XPC service of `container`. In a sandbox that blocks it, they stop with "an agent sandbox blocks the Apple container service". Run the task outside the sandbox.
+- **Sandbox:** on the Mac, the database tasks need the XPC service of `container`. In a sandbox that blocks it, they stop with "an agent sandbox blocks the Apple container service". Run the task outside the sandbox.
 
 ### Tasks
 
