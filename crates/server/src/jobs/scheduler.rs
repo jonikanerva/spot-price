@@ -3,6 +3,7 @@
 //! - Price fetch: at start-up, then `0 */2 * * *` in UTC.
 //! - Price burst: `*/10 12-13 * * *` in Europe/Oslo, around the Nord Pool
 //!   publication. A tick is skipped when tomorrow (UTC date) is captured.
+//! - Forecast source: at start-up, then `5 * * * *` in UTC.
 //! - Fingrid and weather: at start-up, then hourly, only with their key.
 //!
 //! Each schedule is one owned task. A run that passes a schedule time skips
@@ -34,23 +35,29 @@ pub const BURST_SCHEDULE: &str = "*/10 12-13 * * *";
 pub const BURST_TIME_ZONE: &str = "Europe/Oslo";
 /// The Fingrid and weather schedule, in UTC.
 pub const HOURLY_SCHEDULE: &str = "0 * * * *";
+/// The forecast source schedule, in UTC.
+pub const FORECAST_SOURCE_SCHEDULE: &str = "5 * * * *";
 
 /// The deadline of one price run: two dates, each with three attempts of
 /// 30 s and two retry delays of 7 s, and the stores.
 pub const PRICE_DEADLINE: Duration = Duration::from_secs(300);
 /// The deadline of one Fingrid or weather run.
 pub const HOURLY_DEADLINE: Duration = Duration::from_secs(120);
+/// The deadline of one forecast source run.
+pub const FORECAST_SOURCE_DEADLINE: Duration = Duration::from_secs(60);
 
 /// A price run. The argument is the label of the log line. The output is
 /// true when tomorrow's prices are stored.
 pub type PriceJob = Arc<dyn Fn(&'static str) -> BoxFuture<'static, bool> + Send + Sync>;
-/// A Fingrid or weather run. The argument is the label of the log line.
+/// A forecast source, Fingrid, or weather run. The argument is the label of
+/// the log line.
 pub type HourlyJob = Arc<dyn Fn(&'static str) -> BoxFuture<'static, ()> + Send + Sync>;
 
 /// The jobs to schedule. `None` disables a job.
 #[derive(Clone)]
 pub struct Jobs {
     pub price: PriceJob,
+    pub forecast_source: HourlyJob,
     pub fingrid: Option<HourlyJob>,
     pub weather: Option<HourlyJob>,
 }
@@ -121,7 +128,8 @@ pub fn start(
     let oslo = TimeZone::get(BURST_TIME_ZONE).map_err(|_| ScheduleError)?;
     let price_schedule = Schedule::new(PRICE_SCHEDULE, utc.clone())?;
     let burst_schedule = Schedule::new(BURST_SCHEDULE, oslo)?;
-    let hourly_schedule = Schedule::new(HOURLY_SCHEDULE, utc)?;
+    let hourly_schedule = Schedule::new(HOURLY_SCHEDULE, utc.clone())?;
+    let source_schedule = Schedule::new(FORECAST_SOURCE_SCHEDULE, utc)?;
     let price_lock = Arc::new(tokio::sync::Mutex::new(()));
     let mut tasks = JoinSet::new();
 
@@ -197,27 +205,43 @@ pub fn start(
             },
         ));
     }
+    let hourly = |name, job, schedule, deadline| {
+        let (clock, shutdown) = (clock.clone(), shutdown.clone());
+        run_hourly(name, job, schedule, deadline, clock, shutdown)
+    };
+    tasks.spawn(hourly(
+        "forecast_source",
+        jobs.forecast_source,
+        source_schedule,
+        FORECAST_SOURCE_DEADLINE,
+    ));
     for (name, job) in [("fingrid", jobs.fingrid), ("weather", jobs.weather)] {
         let Some(job) = job else {
             tracing::info!(job = name, "fetch disabled: no API key");
             continue;
         };
-        tracing::info!(job = name, "fetch scheduled: hourly");
-        let mut label = "Startup fetch";
-        tasks.spawn(run_schedule(
-            hourly_schedule.clone(),
-            true,
-            clock.clone(),
-            shutdown.clone(),
-            move || {
-                let current = std::mem::replace(&mut label, "Scheduled fetch");
-                guarded(name, HOURLY_DEADLINE, job(current))
-                    .map(|_| ())
-                    .boxed()
-            },
-        ));
+        tasks.spawn(hourly(name, job, hourly_schedule.clone(), HOURLY_DEADLINE));
     }
     Ok(tasks)
+}
+
+/// Runs `job` now and then at each time of `schedule`, each run with
+/// `deadline`.
+async fn run_hourly(
+    name: &'static str,
+    job: HourlyJob,
+    schedule: Schedule,
+    deadline: Duration,
+    clock: Arc<dyn Clock>,
+    shutdown: watch::Receiver<bool>,
+) {
+    tracing::info!(job = name, "fetch scheduled: hourly");
+    let mut label = "Startup fetch";
+    run_schedule(schedule, true, clock, shutdown, move || {
+        let current = std::mem::replace(&mut label, "Scheduled fetch");
+        guarded(name, deadline, job(current)).map(|_| ()).boxed()
+    })
+    .await;
 }
 
 /// Runs `tick` now when `run_now` is set, then at each schedule time, until

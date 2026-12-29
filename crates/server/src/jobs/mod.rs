@@ -1,7 +1,7 @@
-//! The background jobs: the Nord Pool price fetch, the Fingrid fetch, and the
-//! weather collection, plus their schedules. These are the only background
-//! tasks of the service (STACK.md §9). The price and Fingrid jobs also
-//! recompute the precomputed forecast after a run that stored data
+//! The background jobs: the Nord Pool price fetch, the forecast source, the
+//! Fingrid fetch, and the weather collection, plus their schedules. These are
+//! the only background tasks of the service (STACK.md §9). The price job also
+//! refreshes the forecast after a run that stored prices
 //! (`crate::forecast_cache`).
 //!
 //! Each job logs its own outcome and never returns an error to the
@@ -21,6 +21,7 @@ use crate::clock::Clock;
 use crate::config::Secret;
 use crate::forecast_cache::ForecastCache;
 use crate::upstream::fingrid::FingridClient;
+use crate::upstream::forecast_source::ForecastSourceClient;
 use crate::upstream::nordpool::NordPoolClient;
 use crate::upstream::weather::WeatherClient;
 use fingrid::{ArchiveFetchResult, ForecastFetchResult};
@@ -32,11 +33,11 @@ use weather::{DailySummary, PointFailure, WeatherJobResult};
 pub struct JobContext {
     pub pool: PgPool,
     pub nordpool: NordPoolClient,
+    pub forecast_source: ForecastSourceClient,
     pub fingrid: FingridClient,
     pub weather: WeatherClient,
     pub clock: Arc<dyn Clock>,
-    /// The forecast result that the API serves. The price and Fingrid jobs
-    /// recompute it after a run that stored data.
+    /// The forecast that the API serves.
     pub forecast: ForecastCache,
 }
 
@@ -61,6 +62,13 @@ pub fn production_jobs(
             async move { price_fetch(&context, label).await }.boxed()
         }) as scheduler::PriceJob
     };
+    let forecast_source = {
+        let context = context.clone();
+        Arc::new(move |label: &'static str| {
+            let context = context.clone();
+            async move { refresh_forecast(&context, label).await }.boxed()
+        }) as scheduler::HourlyJob
+    };
     let fingrid = fingrid_key.map(|key| {
         let context = context.clone();
         Arc::new(move |label: &'static str| {
@@ -79,29 +87,33 @@ pub fn production_jobs(
     });
     Jobs {
         price,
+        forecast_source,
         fingrid,
         weather,
     }
 }
 
-/// Recomputes the forecast after a job run. A failure keeps the previous
-/// result; `ForecastCache::refresh` logs it.
-async fn recompute_forecast(context: &JobContext, trigger: &'static str) {
-    // `refresh` logs the outcome.
-    let _logged = context
+/// Refreshes the forecast. `ForecastCache::refresh` logs the outcome.
+async fn refresh_forecast(context: &JobContext, trigger: &'static str) {
+    context
         .forecast
-        .refresh(&context.pool, context.clock.now(), trigger)
+        .refresh(
+            &context.pool,
+            &context.forecast_source,
+            context.clock.now(),
+            trigger,
+        )
         .await;
 }
 
 /// Runs the price fetch and logs the outcome. After a run that stored
-/// prices, it recomputes the forecast. Returns whether tomorrow's prices are
+/// prices, it refreshes the forecast. Returns whether tomorrow's prices are
 /// stored; a failure returns false.
 pub async fn price_fetch(context: &JobContext, label: &'static str) -> bool {
     match prices::run_fetch_job(&context.pool, &context.nordpool, context.clock.now()).await {
         Ok(result) => {
             if result.results.iter().any(|r| r.stored > 0) {
-                recompute_forecast(context, "prices").await;
+                refresh_forecast(context, "prices").await;
             }
             let stored: usize = result.results.iter().map(|r| r.stored).sum();
             tracing::info!(
@@ -131,13 +143,11 @@ pub async fn price_fetch(context: &JobContext, label: &'static str) -> bool {
     }
 }
 
-/// Runs the Fingrid fetch and logs the outcome. After a run that stored
-/// data, it recomputes the forecast. A degraded run writes nothing. A failed
-/// run can store actuals before it fails; the next run recomputes.
+/// Runs the Fingrid fetch and logs the outcome. A degraded run writes
+/// nothing. A failed run can store actuals before it fails.
 ///
 /// The archive request of `ARCHIVED_DATASETS` runs last, with the same
-/// `now`, whatever the outcome of the first request. It never triggers a
-/// recompute.
+/// `now`, whatever the outcome of the first request.
 pub async fn fingrid_fetch(context: &JobContext, key: &Secret, label: &'static str) {
     let now = context.clock.now();
     served_fingrid_fetch(context, key, label, now).await;
@@ -158,28 +168,25 @@ async fn served_fingrid_fetch(
             vintage_stored,
             vintage_pruned,
             vintage_degraded_reason,
-        }) => {
-            match vintage_degraded_reason {
-                None => tracing::info!(
-                    job = "fingrid",
-                    stage = label,
-                    stored,
-                    pruned,
-                    vintage_stored,
-                    vintage_pruned,
-                    "Fingrid fetch finished"
-                ),
-                Some(reason) => tracing::warn!(
-                    job = "fingrid",
-                    stage = label,
-                    stored,
-                    pruned,
-                    reason,
-                    "Fingrid fetch finished; vintage archival degraded"
-                ),
-            }
-            recompute_forecast(context, "fingrid").await;
-        }
+        }) => match vintage_degraded_reason {
+            None => tracing::info!(
+                job = "fingrid",
+                stage = label,
+                stored,
+                pruned,
+                vintage_stored,
+                vintage_pruned,
+                "Fingrid fetch finished"
+            ),
+            Some(reason) => tracing::warn!(
+                job = "fingrid",
+                stage = label,
+                stored,
+                pruned,
+                reason,
+                "Fingrid fetch finished; vintage archival degraded"
+            ),
+        },
         Ok(ForecastFetchResult::Degraded { reason }) => {
             tracing::warn!(job = "fingrid", stage = label, reason, "Fingrid degraded");
         }

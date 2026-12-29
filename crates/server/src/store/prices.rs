@@ -1,7 +1,5 @@
 //! Nord Pool day-ahead prices in the `prices` table.
 
-use std::collections::BTreeMap;
-
 use jiff::Timestamp;
 use jiff_sqlx::ToSqlx as _;
 use spot_price_domain::areas::Area;
@@ -90,50 +88,6 @@ pub async fn get_prices_by_range(
         .collect()
 }
 
-/// The prices of several areas with `delivery_start` in `[start, end)`, in
-/// one query, grouped by area and oldest first. An area without stored rows
-/// has no entry in the map.
-///
-/// # Errors
-///
-/// Returns a [`StoreError`] when the query fails or a row has an unknown
-/// area.
-pub async fn get_prices_by_areas(
-    pool: &PgPool,
-    start: Timestamp,
-    end: Timestamp,
-    areas: &[Area],
-) -> Result<BTreeMap<Area, Vec<PriceRow>>, StoreError> {
-    let mut grouped: BTreeMap<Area, Vec<PriceRow>> = BTreeMap::new();
-    if areas.is_empty() {
-        return Ok(grouped);
-    }
-    let codes: Vec<String> = areas.iter().map(|area| area.code().to_owned()).collect();
-    let rows = sqlx::query!(
-        r#"
-        SELECT delivery_start, delivery_end, price_eur_mwh, area
-        FROM prices
-        WHERE area = ANY($1) AND delivery_start >= $2 AND delivery_start < $3
-        ORDER BY area, delivery_start
-        "#,
-        &codes,
-        start.to_sqlx(),
-        end.to_sqlx(),
-    )
-    .fetch_all(pool)
-    .await?;
-    for row in rows {
-        let price = to_price_row(
-            row.delivery_start,
-            row.delivery_end,
-            row.price_eur_mwh,
-            &row.area,
-        )?;
-        grouped.entry(price.area).or_default().push(price);
-    }
-    Ok(grouped)
-}
-
 /// The newest stored `delivery_start` of `area`, if any.
 ///
 /// # Errors
@@ -153,33 +107,6 @@ pub async fn get_latest_delivery_start(
         area.code(),
     )
     .fetch_optional(pool)
-    .await?;
-    Ok(latest.map(jiff_sqlx::Timestamp::to_jiff))
-}
-
-/// The newest `fetched_at` of the prices of `area` with `delivery_start` in
-/// `[start, end)`, if any. The upsert sets `fetched_at` on each write of a
-/// row, also when the price is unchanged, so this is the newest write.
-///
-/// # Errors
-///
-/// Returns [`StoreError::Query`] when the query fails.
-pub async fn get_latest_fetched_at_by_range(
-    pool: &PgPool,
-    start: Timestamp,
-    end: Timestamp,
-    area: Area,
-) -> Result<Option<Timestamp>, StoreError> {
-    let latest = sqlx::query_scalar!(
-        r#"
-        SELECT MAX(fetched_at) FROM prices
-        WHERE area = $1 AND delivery_start >= $2 AND delivery_start < $3
-        "#,
-        area.code(),
-        start.to_sqlx(),
-        end.to_sqlx(),
-    )
-    .fetch_one(pool)
     .await?;
     Ok(latest.map(jiff_sqlx::Timestamp::to_jiff))
 }

@@ -12,6 +12,7 @@ use axum::response::Response;
 use jiff::Timestamp;
 use reqwest::Url;
 use spot_price_server::upstream::fingrid::FingridClient;
+use spot_price_server::upstream::forecast_source::ForecastSourceClient;
 use spot_price_server::upstream::nordpool::{NordPoolClient, RetrySettings};
 use spot_price_server::upstream::weather::WeatherClient;
 use spot_price_server::upstream::{HttpClient, HttpSettings};
@@ -134,6 +135,24 @@ pub fn nordpool(server: &FakeServer) -> NordPoolClient {
 /// A Fingrid client without request spacing.
 pub fn fingrid(server: &FakeServer) -> FingridClient {
     FingridClient::new(http_client(), server.url("/api/data")).with_request_spacing(Duration::ZERO)
+}
+
+pub fn forecast_source(server: &FakeServer) -> ForecastSourceClient {
+    ForecastSourceClient::new(http_client(), server.url("/deploy/prediction.json"))
+}
+
+/// A forecast source file with one row for each of `hours` hours from
+/// `first`. Row `i` has the price `(i + 1) * 1.255`, so the spot price
+/// without VAT is `i + 1`.
+pub fn prediction_file(first: &str, hours: u32) -> String {
+    let start = ts(first).as_millisecond();
+    let rows: Vec<String> = (0..hours)
+        .map(|i| {
+            let at = start + i64::from(i) * 3_600_000;
+            format!("[{at}.0, {}]", f64::from(i + 1) * 1.255)
+        })
+        .collect();
+    format!("[{}]", rows.join(", "))
 }
 
 pub fn weather(server: &FakeServer) -> WeatherClient {

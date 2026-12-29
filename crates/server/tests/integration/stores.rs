@@ -12,8 +12,7 @@ use spot_price_server::store::fingrid::{
     prune_fingrid_records_before, store_fingrid_forecast_vintages, store_fingrid_records,
 };
 use spot_price_server::store::prices::{
-    PriceRow, count_prices_by_range, get_latest_delivery_start, get_prices_by_areas,
-    get_prices_by_range, store_prices,
+    PriceRow, count_prices_by_range, get_latest_delivery_start, get_prices_by_range, store_prices,
 };
 use spot_price_server::store::user_settings::{
     ContractTermsRow, DeleteOutcome, SaveError, UserSettingsRow, delete_version,
@@ -144,53 +143,15 @@ async fn a_range_includes_its_start_and_excludes_its_end(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn reads_several_areas_grouped_and_the_latest_start(pool: PgPool) {
+async fn reads_the_latest_start_of_an_area(pool: PgPool) {
     let mut prices = sample_prices();
     prices.push(price(
-        "2026-02-24T00:00:00Z",
-        "2026-02-24T01:00:00Z",
+        "2026-02-24T05:00:00Z",
+        "2026-02-24T06:00:00Z",
         10.0,
         Area::Se3,
     ));
-    prices.push(price(
-        "2026-02-24T01:00:00Z",
-        "2026-02-24T02:00:00Z",
-        11.0,
-        Area::Se3,
-    ));
-    prices.push(price(
-        "2026-02-24T00:00:00Z",
-        "2026-02-24T01:00:00Z",
-        12.0,
-        Area::Ee,
-    ));
     store_prices(&pool, &prices).await.unwrap();
-
-    let grouped = get_prices_by_areas(
-        &pool,
-        ts("2026-02-24T00:00:00Z"),
-        ts("2026-02-25T00:00:00Z"),
-        &[Area::Se3, Area::Se1, Area::Fi],
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        grouped.keys().copied().collect::<Vec<_>>(),
-        [Area::Fi, Area::Se3]
-    );
-    assert_eq!(grouped[&Area::Se3].len(), 2);
-    assert!(grouped[&Area::Se3][0].delivery_start < grouped[&Area::Se3][1].delivery_start);
-    assert!(
-        get_prices_by_areas(
-            &pool,
-            ts("2026-02-24T00:00:00Z"),
-            ts("2026-02-25T00:00:00Z"),
-            &[]
-        )
-        .await
-        .unwrap()
-        .is_empty()
-    );
 
     assert_eq!(
         get_latest_delivery_start(&pool, Area::Fi).await.unwrap(),

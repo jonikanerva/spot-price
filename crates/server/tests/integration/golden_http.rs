@@ -12,15 +12,18 @@ use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, Response};
+use axum::http::{Request, Response, StatusCode};
 use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::Value;
 use spot_price_server::clock::Clock;
+use spot_price_server::forecast_cache::ForecastCache;
 use spot_price_server::http::{AppState, router};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt as _;
+
+use crate::common::{FakeServer, forecast_source, prediction_file, raw};
 
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/http");
 
@@ -39,76 +42,10 @@ const PRICE_OF_TERMS_WITH_VAT: &str = "the earlier requests of the case gave the
 /// `(case, step, kind, reason)`; `kind` is the first word of the mismatch.
 const INTENTIONAL: &[(&str, usize, &str, &str)] = &[
     (
-        "forecast-success",
-        0,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
-        "forecast-success",
-        1,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
-        "forecast-success-stockholm-user",
-        0,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
-        "forecast-success-stockholm-user",
-        1,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
-        "forecast-no-fingrid-data",
-        0,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
-        "forecast-one-day-history",
-        0,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
-        "forecast-partial-fingrid-outage",
-        0,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
-        "forecast-actuals-only",
-        0,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
-        "forecast-thin-history-fallback",
-        0,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
-        "forecast-sparse-fingrid",
-        0,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
-        "forecast-no-fi-prices",
-        0,
-        "generated-at",
-        "generatedAt is the data freshness (newest Fingrid forecast issuance or FI price arrival), not the request instant (#127)",
-    ),
-    (
         "openapi-and-docs",
         0,
         "contract-document",
-        "the document differs from the TypeScript one by exactly the list INTENTIONAL of contract.rs: the generatedAt description of the forecast response (owner decision: https://github.com/jonikanerva/spot-price/issues/136#issuecomment-6261547559) and the versioned contract terms (owner decision of 2026-11-17, docs/adr/0010), and the settings prices with VAT (owner decision of 2026-11-18, docs/adr/0011); serde_json writes object keys in sorted order",
+        "the document differs from the TypeScript one by exactly the list INTENTIONAL of contract.rs: the external forecast source in the forecast route and generatedAt descriptions (owner decision of 2026-12-29, docs/adr/0012), the versioned contract terms (owner decision of 2026-11-17, docs/adr/0010), and the settings prices with VAT (owner decision of 2026-11-18, docs/adr/0011); serde_json writes object keys in sorted order",
     ),
     (
         "session-signup-full-flow",
@@ -442,60 +379,52 @@ const INTENTIONAL: &[(&str, usize, &str, &str)] = &[
         "tomorrow-unavailable",
         TOMORROW_ROUTE_COMPLETE_DAY,
     ),
-    (
-        "forecast-success",
-        0,
-        "forecast-values",
-        FORECAST_SERVED_RULES,
-    ),
-    (
-        "forecast-success",
-        1,
-        "forecast-values",
-        FORECAST_SERVED_RULES,
-    ),
+    ("forecast-success", 0, "forecast-source", FORECAST_SOURCE),
+    ("forecast-success", 1, "forecast-source", FORECAST_SOURCE),
     (
         "forecast-success-stockholm-user",
         0,
-        "forecast-values",
-        FORECAST_SERVED_RULES,
+        "forecast-source",
+        FORECAST_SOURCE,
     ),
     (
         "forecast-success-stockholm-user",
         1,
-        "forecast-values",
-        FORECAST_SERVED_RULES,
+        "forecast-source",
+        FORECAST_SOURCE,
     ),
     (
         "forecast-one-day-history",
         0,
-        "forecast-values",
-        FORECAST_SERVED_RULES,
+        "forecast-source",
+        FORECAST_SOURCE,
     ),
     (
         "forecast-partial-fingrid-outage",
         0,
-        "forecast-values",
-        FORECAST_SERVED_RULES,
+        "forecast-source",
+        FORECAST_SOURCE,
     ),
     (
         "forecast-actuals-only",
         0,
-        "forecast-values",
-        FORECAST_SERVED_RULES,
+        "forecast-source",
+        FORECAST_SOURCE,
     ),
     (
         "forecast-sparse-fingrid",
         0,
-        "forecast-values",
-        FORECAST_SERVED_RULES,
+        "forecast-source",
+        FORECAST_SOURCE,
     ),
+    ("forecast-no-fingrid-data", 0, "body", FORECAST_NO_OWN_MODEL),
     (
         "forecast-thin-history-fallback",
         0,
-        "forecast-values",
-        FORECAST_SHAPE_RULE,
+        "body",
+        FORECAST_NO_OWN_MODEL,
     ),
+    ("forecast-no-fi-prices", 0, "body", FORECAST_NO_OWN_MODEL),
     ("session-signup-full-flow", 4, "body", DEFAULT_TERMS_PRICE),
     ("session-signup-full-flow", 7, "body", DEFAULT_TERMS_PRICE),
     (
@@ -728,17 +657,15 @@ const INTENTIONAL: &[(&str, usize, &str, &str)] = &[
     ),
 ];
 
-/// The reason of most `forecast-values` entries: the served forecast trains
-/// `fi_latest_published` on the last FI price strictly before each quarter,
-/// where the TypeScript bodies used the price at or before it, and it takes
-/// the within-day shape from the four-week weekday mean.
-const FORECAST_SERVED_RULES: &str = "the forecast trains fi_latest_published on the last FI price strictly before each quarter and takes the within-day shape from the four-week weekday mean, so only the estimate numbers differ; owner decisions: https://github.com/jonikanerva/spot-price/issues/120#issuecomment-6246267911, https://github.com/jonikanerva/spot-price/issues/156#issuecomment-6308517013";
+/// The reason of each `forecast-source` entry.
+const FORECAST_SOURCE: &str = "the forecast is the external file of nordpool-predict-fi, so the estimate numbers differ and the body has no bands, which described the own model; owner decision of 2026-12-29, docs/adr/0012";
 
-/// The reason of a `forecast-values` entry that only the shape rule causes.
-const FORECAST_SHAPE_RULE: &str = "the forecast takes the within-day shape from the four-week weekday mean, so a quarter without four weeks of prices keeps the flat daily level where the TypeScript body had the persistence shape; only the estimate numbers differ; owner decision: https://github.com/jonikanerva/spot-price/issues/156#issuecomment-6308517013";
+/// The reason of the forecast entries where the TypeScript model had no or
+/// too little input data.
+const FORECAST_NO_OWN_MODEL: &str = "the external forecast does not use the stored grid data or the price history, so the body is a normal forecast where the TypeScript model was unavailable or degraded; owner decision of 2026-12-29, docs/adr/0012";
 
-/// The forecast entry fields that hold estimate numbers. A `forecast-values`
-/// difference may change only these values.
+/// The forecast entry fields that hold estimate numbers. A `forecast-source`
+/// difference may change only these values and remove the bands.
 const FORECAST_VALUE_FIELDS: [&str; 6] = [
     "estimatedSpotCentsKwh",
     "estimatedTotalCentsKwh",
@@ -973,6 +900,14 @@ fn mask_forecast_values(body: &str) -> Option<String> {
     }
 }
 
+/// `body` without its field `bands`, a flat object that is not the last
+/// field. `None` when the body has no such field.
+fn without_bands(body: &str) -> Option<String> {
+    let (head, rest) = body.split_once(r#""bands":{"#)?;
+    let (_, tail) = rest.split_once("},")?;
+    Some(format!("{head}{tail}"))
+}
+
 /// Whether `got` and `want` are `OpenAPI` documents that differ by exactly
 /// the list `INTENTIONAL` of `contract.rs`.
 fn is_contract_document(got: &Value, want: &Value) -> bool {
@@ -986,9 +921,9 @@ fn is_contract_document(got: &Value, want: &Value) -> bool {
 
 /// The kind of a body difference: `key-order` for equal JSON values,
 /// `contract-document` for a contract document that differs from the
-/// recorded one by exactly the list of `contract.rs`, `forecast-values` for
-/// two forecast bodies that are byte for byte equal after
-/// [`mask_forecast_values`], `tomorrow-unavailable` for exactly
+/// recorded one by exactly the list of `contract.rs`, `forecast-source` for
+/// two forecast bodies that are byte for byte equal after [`without_bands`]
+/// on the recording and [`mask_forecast_values`], `tomorrow-unavailable` for exactly
 /// [`UNPUBLISHED_TOMORROW`] where the recording is an available price list
 /// with prices, and `body` for any other difference.
 fn body_difference(got: &str, want: &str) -> &'static str {
@@ -1007,10 +942,11 @@ fn body_difference(got: &str, want: &str) -> &'static str {
     };
     if is_forecast(&mine)
         && is_forecast(&theirs)
-        && let (Some(got), Some(want)) = (mask_forecast_values(got), mask_forecast_values(want))
+        && let Some(want) = without_bands(want)
+        && let (Some(got), Some(want)) = (mask_forecast_values(got), mask_forecast_values(&want))
         && got == want
     {
-        return "forecast-values";
+        return "forecast-source";
     }
     if got == UNPUBLISHED_TOMORROW
         && let Some(theirs) = &theirs
@@ -1273,13 +1209,6 @@ impl Replay<'_> {
                 }
             }
         }
-        if let Some((mine, theirs)) = generated_at_pair(&body, &want_body) {
-            body = body.replace(
-                &format!("\"generatedAt\":\"{mine}\""),
-                &format!("\"generatedAt\":\"{theirs}\""),
-            );
-            self.mismatch(index, "generated-at", format!("want {theirs} got {mine}"));
-        }
         if let Some(recorded) = with_recorded_terms(&body, &want_body) {
             body = recorded;
             self.mismatch(index, "settings-incl-vat", "terms with VAT".to_owned());
@@ -1325,21 +1254,6 @@ impl Replay<'_> {
             );
         }
     }
-}
-
-/// The `generatedAt` values of two forecast bodies when they differ. The
-/// Rust service reports the data freshness there, the TypeScript service
-/// reported the request instant.
-fn generated_at_pair(got: &str, want: &str) -> Option<(String, String)> {
-    let value = |text: &str| -> Option<String> {
-        let parsed: Value = serde_json::from_str(text).ok()?;
-        if parsed.get("forecast") != Some(&Value::Bool(true)) {
-            return None;
-        }
-        parsed.get("generatedAt")?.as_str().map(str::to_owned)
-    };
-    let (mine, theirs) = (value(got)?, value(want)?);
-    (mine != theirs).then_some((mine, theirs))
 }
 
 const SETTINGS_PATH: &str = "/api/v1/me/settings";
@@ -1550,6 +1464,12 @@ async fn the_typescript_cases_replay(pool: PgPool) {
         })
         .collect();
     let seed = read("seed.sql");
+    // The file covers the forecast window of the seed. It is made on
+    // 2026-10-24, the day of the forecast cases.
+    let source_server =
+        FakeServer::start(|_| raw(StatusCode::OK, prediction_file("2026-10-22T21:00:00Z", 219)))
+            .await;
+    let source = forecast_source(&source_server);
     let only = std::env::var("GOLDEN_ONLY").ok();
     let options = (*pool.connect_options()).clone();
     let mut mismatches = Vec::new();
@@ -1573,7 +1493,12 @@ async fn the_typescript_cases_replay(pool: PgPool) {
         } else {
             "http://localhost:3000"
         };
-        let state = AppState::new(case_pool.clone(), clock.clone(), &base_url.parse().unwrap());
+        let forecast = ForecastCache::default();
+        forecast
+            .refresh(&case_pool, &source, clock.now(), "test")
+            .await;
+        let state = AppState::new(case_pool.clone(), clock.clone(), &base_url.parse().unwrap())
+            .with_forecast(forecast);
         let mut replay = Replay {
             case,
             app: router(state),
@@ -1615,6 +1540,14 @@ async fn the_typescript_cases_replay(pool: PgPool) {
     );
 }
 
+/// A recorded forecast body: [`forecast_body`] with bands.
+fn recorded_forecast_body() -> String {
+    forecast_body("6.429", "7.189", "").replace(
+        r#""entries":["#,
+        r#""bands":{"nominalCoverage":0.8,"observedCoverage":null,"generatedAt":""},"entries":["#,
+    )
+}
+
 /// A forecast body with two entries; `{a}`, `{b}`, and `{rest}` fill in.
 fn forecast_body(a: &str, b: &str, rest: &str) -> String {
     format!(
@@ -1623,22 +1556,26 @@ fn forecast_body(a: &str, b: &str, rest: &str) -> String {
 }
 
 #[test]
-fn forecast_values_accepts_only_changed_estimate_numbers() {
-    let want = forecast_body("6.429", "7.189", "");
+fn forecast_source_accepts_changed_estimate_numbers_without_bands() {
+    let want = recorded_forecast_body();
     for got in [
         forecast_body("6.497", "7.189", ""),
         forecast_body("-0.5", "1e2", ""),
-        want.replace("13.951", "14.037").replace(":9}", ":10.25}"),
+        forecast_body("6.429", "7.189", "")
+            .replace("13.951", "14.037")
+            .replace(":9}", ":10.25}"),
     ] {
-        assert_eq!(body_difference(&got, &want), "forecast-values", "{got}");
+        assert_eq!(body_difference(&got, &want), "forecast-source", "{got}");
     }
 }
 
 #[test]
-fn forecast_values_rejects_a_difference_outside_the_estimate_numbers() {
-    let want = forecast_body("6.429", "7.189", "");
+fn forecast_source_rejects_a_difference_outside_the_estimate_numbers() {
+    let want = recorded_forecast_body();
     let changed_number = forecast_body("6.497", "7.189", "");
     for got in [
+        // The bands stay.
+        want.replace("6.429", "6.497"),
         // Another field changes together with an estimate number.
         changed_number.replace(r#""degraded":false"#, r#""degraded":true"#),
         changed_number.replace("22:15:00.000Z", "22:30:00.000Z"),
@@ -1681,7 +1618,7 @@ fn number_pointers(value: &Value, at: &str, out: &mut Vec<String>) {
 }
 
 #[test]
-fn forecast_values_masks_no_other_number_of_a_recorded_forecast_body() {
+fn forecast_source_masks_no_other_number_of_a_recorded_forecast_body() {
     let recorded: Value =
         serde_json::from_str(&read("bodies/forecast-success.0.json.body")).unwrap();
     let want = recorded.to_string();
@@ -1689,8 +1626,10 @@ fn forecast_values_masks_no_other_number_of_a_recorded_forecast_body() {
         let number = body.pointer_mut(pointer).unwrap();
         *number = Value::from(number.as_f64().unwrap() + 1.0);
     };
+    let mut without_bands = recorded;
+    without_bands.as_object_mut().unwrap().remove("bands");
     let mut numbers = Vec::new();
-    number_pointers(&recorded, "", &mut numbers);
+    number_pointers(&without_bands, "", &mut numbers);
     let (estimates, others): (Vec<String>, Vec<String>) =
         numbers.into_iter().partition(|pointer| {
             FORECAST_VALUE_FIELDS
@@ -1698,16 +1637,14 @@ fn forecast_values_masks_no_other_number_of_a_recorded_forecast_body() {
                 .any(|field| pointer.ends_with(&format!("/{field}")))
         });
     let estimate = estimates.first().unwrap();
-    for field in ["/resolutionMinutes", "/bands/nominalCoverage"] {
-        assert!(others.iter().any(|pointer| pointer == field), "{field}");
-    }
+    assert_eq!(others, ["/resolutionMinutes"]);
 
-    let mut got = recorded.clone();
+    let mut got = without_bands.clone();
     bump(&mut got, estimate);
-    assert_eq!(body_difference(&got.to_string(), &want), "forecast-values");
+    assert_eq!(body_difference(&got.to_string(), &want), "forecast-source");
     // A number outside the estimates changes together with an estimate.
     for pointer in &others {
-        let mut got = recorded.clone();
+        let mut got = without_bands.clone();
         bump(&mut got, estimate);
         bump(&mut got, pointer);
         assert_eq!(

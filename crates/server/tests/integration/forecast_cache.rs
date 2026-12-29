@@ -1,7 +1,9 @@
-//! The precomputed forecast: the swap, the start-up computation, the
-//! job triggers, a failed recompute, and the `generatedAt` rule. The data is
-//! the golden seed of the TypeScript cases.
+//! The served forecast: the file of the forecast source in the cache, the
+//! responses with and without a usable file, a failed refresh, and the job
+//! triggers. The prices and the users are the golden seed of the TypeScript
+//! cases.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -13,22 +15,25 @@ use spot_price_server::config::Secret;
 use spot_price_server::forecast_cache::ForecastCache;
 use spot_price_server::http::{AppState, router};
 use spot_price_server::jobs::{self, JobContext};
-use spot_price_server::lifecycle::startup_forecast;
 use sqlx::PgPool;
-use tokio::sync::watch;
 use tower::ServiceExt as _;
 use tracing::field::{Field, Visit};
 use tracing::instrument::WithSubscriber as _;
 use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 
-use crate::common::{FakeServer, fingrid, hours, json, minutes, nordpool, raw, ts, weather};
+use crate::common::{
+    FakeServer, fingrid, forecast_source, hours, json, minutes, nordpool, prediction_file, raw, ts,
+    weather,
+};
 
 const NOW: &str = "2026-10-24T09:07:30Z";
 const ALICE: &str = "sp_a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 const BOB: &str = "sp_b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
-/// The newest vintage of the seed.
-const SEED_ISSUED: &str = "2026-10-24T08:00:00.000Z";
+/// The first hour of a file made on 24 October: 23 October 00:00 in
+/// Helsinki. The forecast window of the seed starts 73 hours later, at
+/// 2026-10-25T22:00Z.
+const FIRST: &str = "2026-10-22T21:00:00Z";
 const SEED: &str = include_str!("../golden/http/seed.sql");
 
 /// The level, the message, and the `code` field of one event.
@@ -78,192 +83,209 @@ impl<S: Subscriber> Layer<S> for Events {
     }
 }
 
-/// Loads the seed with a fixed `fetched_at` for every price.
 async fn seed(pool: &PgPool) {
     crate::common::load_golden_seed(pool, SEED, None).await;
-    sqlx::query("UPDATE prices SET fetched_at = '2026-10-23T11:02:00Z'")
-        .execute(pool)
-        .await
-        .unwrap();
 }
 
-fn app(pool: &PgPool, now: &str, cache: Option<&ForecastCache>) -> Router {
+fn app(pool: &PgPool, now: &str, cache: &ForecastCache) -> Router {
     let state = AppState::new(
         pool.clone(),
         Arc::new(FixedClock(ts(now))),
         &"http://localhost:3000".parse().unwrap(),
     );
-    router(match cache {
-        Some(cache) => state.with_forecast(cache.clone()),
-        None => state,
-    })
+    router(state.with_forecast(cache.clone()))
 }
 
-async fn forecast(app: &Router, key: &str) -> (StatusCode, String) {
-    forecast_at(app, key, "").await
-}
-
-async fn forecast_at(app: &Router, key: &str, query: &str) -> (StatusCode, String) {
+async fn forecast_at(app: &Router, key: &str, query: &str) -> String {
     let request = Request::get(format!("/api/v1/price/forecast{query}"))
         .header("authorization", format!("Bearer {key}"))
         .body(Body::empty())
         .unwrap();
     let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
+    assert_eq!(response.status(), StatusCode::OK);
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 22)
         .await
         .unwrap();
-    (status, String::from_utf8(bytes.to_vec()).unwrap())
+    String::from_utf8(bytes.to_vec()).unwrap()
 }
 
-fn generated_at(body: &str) -> String {
-    let parsed: Value = serde_json::from_str(body).unwrap();
-    parsed["generatedAt"].as_str().unwrap().to_owned()
+async fn forecast(app: &Router, key: &str) -> String {
+    forecast_at(app, key, "").await
 }
 
-async fn filled(pool: &PgPool, now: &str) -> ForecastCache {
-    let cache = ForecastCache::default();
-    cache.refresh(pool, ts(now), "test").await.unwrap();
-    cache
+fn parsed(body: &str) -> Value {
+    serde_json::from_str(body).unwrap()
 }
 
-#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn the_cached_result_gives_the_same_body_as_a_computation_per_request(pool: PgPool) {
-    seed(&pool).await;
-    let cache = filled(&pool, NOW).await;
-    let cached = app(&pool, NOW, Some(&cache));
-    let empty = ForecastCache::default();
-    let per_request = app(&pool, NOW, Some(&empty));
-
-    for key in [ALICE, BOB] {
-        let (status, from_cache) = forecast(&cached, key).await;
-        assert_eq!(status, StatusCode::OK, "{from_cache}");
-        let (status, computed) = forecast(&per_request, key).await;
-        assert_eq!(status, StatusCode::OK, "{computed}");
-        assert_eq!(from_cache, computed);
-        assert!(from_cache.contains(r#""available":true"#), "{from_cache}");
-    }
-    // The terms and the time zone of each user apply per request.
-    assert_ne!(
-        forecast(&cached, ALICE).await.1,
-        forecast(&cached, BOB).await.1
-    );
-    // A computation per request does not fill the cache.
-    assert!(empty.current().is_none());
+/// The exact body without a usable file, for a request at `now`.
+fn unavailable(now: &str) -> String {
+    format!(
+        r#"{{"forecast":true,"area":"FI","available":false,"degraded":true,"confidence":"low","reason":"Forecast source unavailable","generatedAt":"{now}","unit":"c/kWh","resolutionMinutes":15,"entries":[]}}"#
+    )
 }
 
-#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn generated_at_is_the_newest_grid_issuance_or_fi_price_arrival(pool: PgPool) {
-    seed(&pool).await;
-    let cache = ForecastCache::default();
-    let app = app(&pool, NOW, Some(&cache));
-
-    // The grid issuance (08:00) is newer than the price arrival (23 Oct).
-    cache.refresh(&pool, ts(NOW), "test").await.unwrap();
-    assert_eq!(generated_at(&forecast(&app, ALICE).await.1), SEED_ISSUED);
-
-    // A newer neighbour price does not count; only FI prices do.
-    sqlx::query("UPDATE prices SET fetched_at = '2026-10-24T09:00:00Z' WHERE area <> 'FI'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    cache.refresh(&pool, ts(NOW), "test").await.unwrap();
-    assert_eq!(generated_at(&forecast(&app, ALICE).await.1), SEED_ISSUED);
-
-    // A newer FI price arrival wins.
-    sqlx::query("UPDATE prices SET fetched_at = '2026-10-24T08:30:00Z' WHERE area = 'FI'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    cache.refresh(&pool, ts(NOW), "test").await.unwrap();
-    assert_eq!(
-        generated_at(&forecast(&app, ALICE).await.1),
-        "2026-10-24T08:30:00.000Z"
-    );
-
-    // Without grid forecasts, the FI price arrival is the freshness.
-    sqlx::query("DELETE FROM fingrid_forecasts")
-        .execute(&pool)
-        .await
-        .unwrap();
-    cache.refresh(&pool, ts(NOW), "test").await.unwrap();
-    assert_eq!(
-        generated_at(&forecast(&app, ALICE).await.1),
-        "2026-10-24T08:30:00.000Z"
-    );
-
-    // The responses without a computation keep the request instant.
-    let (_, other_area) = forecast_at(&app, ALICE, "?area=SE3").await;
-    assert_eq!(generated_at(&other_area), "2026-10-24T09:07:30.000Z");
+/// A source that answers every request with `file`.
+async fn source(file: String) -> FakeServer {
+    FakeServer::start(move |_| raw(StatusCode::OK, file.clone())).await
 }
 
-#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn a_failed_recompute_keeps_the_previous_result(pool: PgPool) {
-    seed(&pool).await;
-    let cache = filled(&pool, NOW).await;
-    let before = cache.current().unwrap();
-    let app = app(&pool, NOW, Some(&cache));
-    let (_, body_before) = forecast(&app, ALICE).await;
+/// A source that answers the first request with a valid file and the later
+/// requests with HTTP 500.
+async fn source_that_fails_after_one_file() -> FakeServer {
+    let requests = AtomicUsize::new(0);
+    FakeServer::start(move |_| match requests.fetch_add(1, Ordering::SeqCst) {
+        0 => raw(StatusCode::OK, prediction_file(FIRST, 219)),
+        _ => raw(StatusCode::INTERNAL_SERVER_ERROR, ""),
+    })
+    .await
+}
 
-    sqlx::raw_sql("DROP TABLE fingrid_forecasts")
-        .execute(&pool)
-        .await
-        .unwrap();
+/// Refreshes `cache` at `now` and returns the recorded events.
+async fn refresh(
+    cache: &ForecastCache,
+    pool: &PgPool,
+    server: &FakeServer,
+    now: &str,
+) -> Vec<Recorded> {
     let events = Events::default();
-    let error = cache
-        .refresh(&pool, ts(NOW), "test")
+    cache
+        .refresh(pool, &forecast_source(server), ts(now), "test")
         .with_subscriber(tracing_subscriber::registry().with(events.clone()))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code(), "query");
-    assert!(Arc::ptr_eq(&before, &cache.current().unwrap()));
-    assert_eq!(
-        events.take(),
-        [(
-            Level::WARN,
-            "forecast recompute failed; the previous result stays".to_owned(),
-            Some("query".to_owned()),
-        )]
-    );
+        .await;
+    events.take()
+}
 
-    let (status, body_after) = forecast(&app, ALICE).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body_after, body_before);
+fn warning(message: &str, code: &str) -> Recorded {
+    (Level::WARN, message.to_owned(), Some(code.to_owned()))
 }
 
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn a_recompute_swaps_in_a_new_result_and_an_old_reader_keeps_its_copy(pool: PgPool) {
+async fn serves_the_cached_file_with_the_terms_and_the_time_zone_of_the_user(pool: PgPool) {
     seed(&pool).await;
-    let cache = filled(&pool, NOW).await;
-    let old = cache.current().unwrap();
+    let server = source(prediction_file(FIRST, 219)).await;
+    let cache = ForecastCache::default();
+    let events = refresh(&cache, &pool, &server, NOW).await;
+    assert!(events.iter().all(|(level, ..)| *level == Level::INFO));
+
+    // The request is later than the fetch.
+    let app = app(&pool, "2026-10-24T10:00:00Z", &cache);
+    let alice = forecast(&app, ALICE).await;
+    let head = r#"{"forecast":true,"area":"FI","available":true,"degraded":false,"confidence":"normal","generatedAt":"2026-10-24T09:07:30.000Z","unit":"c/kWh","resolutionMinutes":15,"entries":[{"#;
+    assert!(alice.starts_with(head), "{}", &alice[..300]);
+    let body = parsed(&alice);
+    let entries = body["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 288);
+    assert_eq!(entries[0]["start"], "2026-10-25T22:00:00.000Z");
+    assert_eq!(entries[0]["localStart"], "2026-10-26T00:00:00+02:00");
+    assert_eq!(entries[287]["end"], "2026-10-28T22:00:00.000Z");
+    let spots: Vec<f64> = entries
+        .iter()
+        .map(|entry| entry["estimatedSpotCentsKwh"].as_f64().unwrap())
+        .collect();
+    assert_eq!(spots[..5], [74.0, 74.0, 74.0, 74.0, 75.0]);
+
+    assert_ne!(forecast(&app, BOB).await, alice);
+    // The handler never calls the source.
+    assert_eq!(server.recorded().len(), 1);
+}
+
+#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
+async fn answers_unavailable_without_a_usable_file(pool: PgPool) {
+    seed(&pool).await;
+    // No file.
+    let empty = ForecastCache::default();
+    let body = forecast(&app(&pool, NOW, &empty), ALICE).await;
+    assert_eq!(body, unavailable("2026-10-24T09:07:30.000Z"));
+
+    // A file is stale after the day that follows the day it was made.
+    let server = source(prediction_file(FIRST, 219)).await;
+    let cache = ForecastCache::default();
+    refresh(&cache, &pool, &server, NOW).await;
+    let body = forecast(&app(&pool, "2026-10-25T21:59:59Z", &cache), ALICE).await;
+    assert_eq!(parsed(&body)["available"], true);
+    let late = app(&pool, "2026-10-25T22:00:00Z", &cache);
+    assert_eq!(
+        forecast(&late, ALICE).await,
+        unavailable("2026-10-25T22:00:00.000Z")
+    );
+    // Another area keeps its own reason.
+    assert_eq!(
+        parsed(&forecast_at(&late, ALICE, "?area=SE3").await)["reason"],
+        "Forecast available for FI only"
+    );
+
+    // A file without the last hour of the window.
+    let short = source(prediction_file(FIRST, 144)).await;
+    let cache = ForecastCache::default();
+    refresh(&cache, &pool, &short, NOW).await;
+    let body = forecast(&app(&pool, NOW, &cache), ALICE).await;
+    assert_eq!(body, unavailable("2026-10-24T09:07:30.000Z"));
+}
+
+#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
+async fn a_refresh_warns_about_a_file_that_it_cannot_serve(pool: PgPool) {
+    seed(&pool).await;
+    let message = "the forecast is unavailable";
+    let cache = ForecastCache::default();
+    let stale = source(prediction_file("2026-10-21T21:00:00Z", 219)).await;
+    let events = refresh(&cache, &pool, &stale, "2026-10-24T21:00:00Z").await;
+    assert_eq!(
+        events.last(),
+        Some(&warning(message, "forecast_source_stale"))
+    );
+    let short = source(prediction_file(FIRST, 144)).await;
+    let events = refresh(&cache, &pool, &short, NOW).await;
+    assert_eq!(
+        events.last(),
+        Some(&warning(message, "forecast_source_uncovered"))
+    );
+}
+
+#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
+async fn a_failed_refresh_keeps_the_previous_file_for_the_new_window(pool: PgPool) {
+    seed(&pool).await;
+    let server = source_that_fails_after_one_file().await;
+    let cache = ForecastCache::default();
+    refresh(&cache, &pool, &server, NOW).await;
+
+    // A new published hour moves the window.
     sqlx::query(
-        "UPDATE fingrid_forecasts SET issued_at = '2026-10-24T09:00:00Z' \
-         WHERE issued_at = '2026-10-24T08:00:00Z'",
+        "INSERT INTO prices (delivery_start, delivery_end, price_eur_mwh, area) \
+         VALUES ('2026-10-25T22:45:00Z', '2026-10-25T23:00:00Z', 10, 'FI')",
     )
     .execute(&pool)
     .await
     .unwrap();
-    cache.refresh(&pool, ts(NOW), "test").await.unwrap();
-    let new = cache.current().unwrap();
-    assert!(!Arc::ptr_eq(&old, &new));
-    assert_eq!(old.generated_at, ts("2026-10-24T08:00:00Z"));
-    assert_eq!(new.generated_at, ts("2026-10-24T09:00:00Z"));
+    let later = "2026-10-24T11:05:00Z";
+    let events = refresh(&cache, &pool, &server, later).await;
+    assert_eq!(
+        events,
+        [warning(
+            "the forecast source fetch failed; the previous file stays",
+            "forecast_source_fetch"
+        )]
+    );
+    assert_eq!(server.recorded().len(), 2);
+
+    let body = parsed(&forecast(&app(&pool, later, &cache), ALICE).await);
+    assert_eq!(body["available"], true);
+    assert_eq!(body["generatedAt"], "2026-10-24T09:07:30.000Z");
+    let entries = body["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 288);
+    assert_eq!(entries[0]["start"], "2026-10-25T23:00:00.000Z");
+    assert_eq!(entries[0]["estimatedSpotCentsKwh"], 75.0);
 }
 
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn a_window_from_the_clock_is_computed_per_request(pool: PgPool) {
+async fn a_failed_first_refresh_leaves_the_forecast_unavailable(pool: PgPool) {
     seed(&pool).await;
-    sqlx::query("DELETE FROM prices WHERE area = 'FI'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let cache = filled(&pool, NOW).await;
-    assert!(cache.current().unwrap().window_from_clock);
-
-    let later = "2026-10-24T10:07:30Z";
-    let (_, cached) = forecast(&app(&pool, later, Some(&cache)), ALICE).await;
-    let (_, computed) = forecast(&app(&pool, later, None), ALICE).await;
-    assert_eq!(cached, computed);
+    let server = source("[]".to_owned()).await;
+    let cache = ForecastCache::default();
+    let events = refresh(&cache, &pool, &server, NOW).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].2.as_deref(), Some("forecast_source_fetch"));
+    let body = forecast(&app(&pool, NOW, &cache), ALICE).await;
+    assert_eq!(body, unavailable("2026-10-24T09:07:30.000Z"));
 }
 
 // --- Triggers ----------------------------------------------------------------
@@ -273,6 +295,7 @@ fn context(pool: &PgPool, server: &FakeServer) -> JobContext {
     JobContext {
         pool: pool.clone(),
         nordpool: nordpool(server),
+        forecast_source: forecast_source(server),
         fingrid: fingrid(server),
         weather: weather(server),
         clock,
@@ -280,16 +303,23 @@ fn context(pool: &PgPool, server: &FakeServer) -> JobContext {
     }
 }
 
+/// The number of requests for the forecast source file.
+fn source_requests(server: &FakeServer) -> usize {
+    server
+        .recorded()
+        .iter()
+        .filter(|request| request.path == "/deploy/prediction.json")
+        .count()
+}
+
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn the_start_up_task_fills_the_cache(pool: PgPool) {
+async fn the_forecast_source_job_fills_the_cache(pool: PgPool) {
     seed(&pool).await;
-    let server = FakeServer::start(|_| raw(StatusCode::INTERNAL_SERVER_ERROR, "")).await;
+    let server = source(prediction_file(FIRST, 219)).await;
     let context = context(&pool, &server);
-    let (_stop, stopped) = watch::channel(false);
-    startup_forecast(context.clone(), stopped).await;
-    let snapshot = context.forecast.current().unwrap();
-    assert_eq!(snapshot.generated_at, ts("2026-10-24T08:00:00Z"));
-    assert_eq!(snapshot.built_at, ts(NOW));
+    let jobs = jobs::production_jobs(&context, None, None);
+    (jobs.forecast_source)("test").await;
+    assert_eq!(context.forecast.current().unwrap().fetched_at, ts(NOW));
 }
 
 /// A Nord Pool body with 96 FI quarters from `start`.
@@ -308,50 +338,37 @@ fn nordpool_body(start: &str) -> Value {
 }
 
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn a_price_run_that_stores_prices_recomputes_the_forecast(pool: PgPool) {
+async fn a_price_run_that_stores_prices_moves_the_forecast_window(pool: PgPool) {
     seed(&pool).await;
     let body = nordpool_body("2026-10-25T00:00:00Z");
-    let server = FakeServer::start(move |_| json(StatusCode::OK, &body)).await;
+    let server = FakeServer::start(move |request| {
+        if request.path == "/deploy/prediction.json" {
+            raw(StatusCode::OK, prediction_file(FIRST, 219))
+        } else {
+            json(StatusCode::OK, &body)
+        }
+    })
+    .await;
     let context = context(&pool, &server);
-    // The seed gives every price one fixed `fetched_at`; a written row gets
-    // the database clock.
-    let written = || async {
-        sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM prices \
-             WHERE area = 'FI' AND fetched_at <> '2026-10-23T11:02:00Z'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap()
-    };
-    assert_eq!(written().await, 0);
     jobs::price_fetch(&context, "test").await;
-    assert!(written().await > 0, "the run stores prices");
-    assert!(context.forecast.current().is_some());
+    assert_eq!(source_requests(&server), 1);
+    // The run stores the FI prices up to 2026-10-26T00:00Z.
+    let snapshot = context.forecast.current().unwrap();
+    assert_eq!(snapshot.window.series_start, ts("2026-10-26T00:00:00Z"));
 }
 
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn a_price_run_that_stores_nothing_keeps_the_forecast(pool: PgPool) {
+async fn another_job_run_does_not_fetch_the_forecast_source(pool: PgPool) {
     seed(&pool).await;
     // Nord Pool has nothing new; the run succeeds and stores no row.
     let server = FakeServer::start(|_| raw(StatusCode::OK, "")).await;
-    let context = context(&pool, &server);
-    jobs::price_fetch(&context, "test").await;
-    assert!(context.forecast.current().is_none());
-}
+    jobs::price_fetch(&context(&pool, &server), "test").await;
+    assert_eq!(source_requests(&server), 0);
 
-#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn a_failed_price_run_keeps_the_forecast(pool: PgPool) {
-    seed(&pool).await;
     let server = FakeServer::start(|_| raw(StatusCode::INTERNAL_SERVER_ERROR, "")).await;
-    let context = context(&pool, &server);
-    jobs::price_fetch(&context, "test").await;
-    assert!(context.forecast.current().is_none());
-}
+    jobs::price_fetch(&context(&pool, &server), "test").await;
+    assert_eq!(source_requests(&server), 0);
 
-#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn a_fingrid_run_that_stores_data_recomputes_the_forecast(pool: PgPool) {
-    seed(&pool).await;
     let start = ts("2026-10-24T09:00:00Z");
     let body = serde_json::json!({"data": [{
         "datasetId": 75,
@@ -360,10 +377,13 @@ async fn a_fingrid_run_that_stores_data_recomputes_the_forecast(pool: PgPool) {
         "value": 1000.0
     }]});
     let server = FakeServer::start(move |_| json(StatusCode::OK, &body)).await;
-    let context = context(&pool, &server);
-    jobs::fingrid_fetch(&context, &Secret::new("test-key".to_owned()), "test").await;
-    assert!(context.forecast.current().is_some());
+    let key = Secret::new("test-key".to_owned());
+    jobs::fingrid_fetch(&context(&pool, &server), &key, "test").await;
+    assert_eq!(server.recorded().len(), 2);
+    assert_eq!(source_requests(&server), 0);
 }
+
+// --- Fingrid archive ---------------------------------------------------------
 
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
 async fn an_archive_failure_keeps_the_served_fingrid_run(pool: PgPool) {
@@ -401,8 +421,6 @@ async fn an_archive_failure_keeps_the_served_fingrid_run(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(stored, 1);
-    let snapshot = context.forecast.current().unwrap();
-    assert_eq!(snapshot.generated_at, ts("2026-10-24T09:00:00Z"));
 }
 
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
@@ -425,8 +443,6 @@ async fn a_degraded_served_fingrid_run_still_archives(pool: PgPool) {
     jobs::fingrid_fetch(&context, &Secret::new("test-key".to_owned()), "test").await;
 
     assert_eq!(archived_rows(&pool).await, 1);
-    // The archive run never recomputes the forecast.
-    assert!(context.forecast.current().is_none());
 }
 
 async fn archived_rows(pool: &PgPool) -> i64 {
@@ -434,50 +450,4 @@ async fn archived_rows(pool: &PgPool) -> i64 {
         .fetch_one(pool)
         .await
         .unwrap()
-}
-
-#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn archived_datasets_change_neither_the_forecast_nor_its_freshness(pool: PgPool) {
-    seed(&pool).await;
-    let cache = filled(&pool, NOW).await;
-    let before = cache.current().unwrap();
-    let (_, cached_before) = forecast(&app(&pool, NOW, Some(&cache)), ALICE).await;
-    let (_, computed_before) = forecast(&app(&pool, NOW, None), ALICE).await;
-
-    // Newer issuances than the seed, with other values, for every seeded
-    // target of the served datasets.
-    sqlx::query(
-        "INSERT INTO fingrid_forecasts (dataset_id, issued_at, start_time, end_time, value) \
-         SELECT d.id, '2026-10-24T09:00:00Z', f.start_time, f.end_time, f.value * 3 + 17 \
-         FROM (SELECT DISTINCT start_time, end_time, value FROM fingrid_forecasts) f \
-         CROSS JOIN (VALUES (166), (248)) AS d(id) \
-         ON CONFLICT DO NOTHING",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert!(archived_rows(&pool).await > 0);
-
-    cache.refresh(&pool, ts(NOW), "test").await.unwrap();
-    let after = cache.current().unwrap();
-    assert_eq!(after.generated_at, before.generated_at);
-    assert_eq!(after.grid_issued_at, before.grid_issued_at);
-    // Stale by the seed issuance (08:00), fresh by the archived one (09:00).
-    let late = ts("2026-10-24T10:30:00Z");
-    assert!(before.is_stale(late));
-    assert!(after.is_stale(late));
-    let (_, cached_after) = forecast(&app(&pool, NOW, Some(&cache)), ALICE).await;
-    let (_, computed_after) = forecast(&app(&pool, NOW, None), ALICE).await;
-    assert_eq!(cached_after, cached_before);
-    assert_eq!(computed_after, computed_before);
-    assert_eq!(generated_at(&cached_after), SEED_ISSUED);
-}
-
-#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn a_degraded_fingrid_run_keeps_the_forecast(pool: PgPool) {
-    seed(&pool).await;
-    let server = FakeServer::start(|_| raw(StatusCode::UNAUTHORIZED, "{}")).await;
-    let context = context(&pool, &server);
-    jobs::fingrid_fetch(&context, &Secret::new("test-key".to_owned()), "test").await;
-    assert!(context.forecast.current().is_none());
 }

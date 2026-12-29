@@ -51,8 +51,8 @@ pub struct AppState {
     pub limits: Arc<RateLimits>,
     pub passwords: PasswordHasher,
     pub pages: Arc<ui::Pages>,
-    /// The precomputed forecast. Empty until a job or the start-up task
-    /// fills it; the forecast handler then computes per request.
+    /// The served forecast. Empty until a job fetches the forecast source;
+    /// the forecast handler then answers `available: false`.
     pub forecast: ForecastCache,
 }
 

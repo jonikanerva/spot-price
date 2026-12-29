@@ -163,8 +163,9 @@ text in the fixture.
   against `pattern`, set it to `"<volatile>"`, serialise it compactly, and
   compare the bytes. Without `volatile` entries, compare the raw bytes. The
   Rust harness also accepts the intentional differences that
-  `golden_http.rs` lists. For example, the `forecast-values` kind accepts a
-  forecast body that differs only in its `estimated*CentsKwh` numbers
+  `golden_http.rs` lists. For example, the `forecast-source` kind accepts a
+  forecast body that differs only in its `estimated*CentsKwh` numbers and
+  has no `bands`
   (`STACK.md` §2.1).
 - In `setCookie`, every non-empty cookie value is `<volatile>`. The attributes
   are verbatim. An empty value (a cookie that is cleared) is verbatim.

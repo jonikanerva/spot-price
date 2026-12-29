@@ -62,6 +62,10 @@ fn counting_job(count: &Arc<AtomicUsize>) -> HourlyJob {
     })
 }
 
+fn idle_job() -> HourlyJob {
+    counting_job(&Arc::default())
+}
+
 /// Runs the scheduler from `base` until `until`, then stops it.
 async fn run_until(jobs: Jobs, base: &str, until: &str) -> JoinSet<()> {
     let clock = clock(base);
@@ -78,8 +82,10 @@ async fn runs_every_job_at_start_up_and_on_its_schedule() {
     let calls: Calls = Arc::default();
     let fingrid = Arc::new(AtomicUsize::new(0));
     let weather = Arc::new(AtomicUsize::new(0));
+    let forecast_source = Arc::new(AtomicUsize::new(0));
     let jobs = Jobs {
         price: price_job(&calls, false, Duration::ZERO),
+        forecast_source: counting_job(&forecast_source),
         fingrid: Some(counting_job(&fingrid)),
         weather: Some(counting_job(&weather)),
     };
@@ -90,6 +96,8 @@ async fn runs_every_job_at_start_up_and_on_its_schedule() {
     // Start-up, 11:00, and 12:00.
     assert_eq!(fingrid.load(Ordering::SeqCst), 3);
     assert_eq!(weather.load(Ordering::SeqCst), 3);
+    // Start-up, 11:05, and 12:05.
+    assert_eq!(forecast_source.load(Ordering::SeqCst), 3);
     let calls = calls.lock().unwrap();
     assert_eq!(calls.first(), Some(&"Startup fetch"));
     assert_eq!(calls.iter().filter(|c| **c == "Scheduled fetch").count(), 1);
@@ -108,11 +116,16 @@ async fn disabled_jobs_never_run() {
     let calls: Calls = Arc::default();
     let jobs = Jobs {
         price: price_job(&calls, true, Duration::ZERO),
+        forecast_source: idle_job(),
         fingrid: None,
         weather: None,
     };
     let tasks = run_until(jobs, "2026-01-15T10:30:00Z", "2026-01-15T10:35:00Z").await;
-    assert_eq!(tasks.len(), 2, "only the two price schedules run");
+    assert_eq!(
+        tasks.len(),
+        3,
+        "only the two price schedules and the forecast source run"
+    );
     stop_tasks(tasks).await;
     assert_eq!(*calls.lock().unwrap(), ["Startup fetch"]);
 }
@@ -122,6 +135,7 @@ async fn the_burst_pauses_after_tomorrow_is_captured() {
     let calls: Calls = Arc::default();
     let jobs = Jobs {
         price: price_job(&calls, true, Duration::ZERO),
+        forecast_source: idle_job(),
         fingrid: None,
         weather: None,
     };
@@ -143,6 +157,7 @@ async fn the_burst_keeps_polling_while_tomorrow_is_missing() {
     let calls: Calls = Arc::default();
     let jobs = Jobs {
         price: price_job(&calls, false, Duration::ZERO),
+        forecast_source: idle_job(),
         fingrid: None,
         weather: None,
     };
@@ -164,6 +179,7 @@ async fn a_burst_tick_is_skipped_while_a_price_run_is_active() {
     let jobs = Jobs {
         // The start-up run lasts until 11:01:20, past the 11:00 burst tick.
         price: price_job(&calls, false, Duration::from_secs(200)),
+        forecast_source: idle_job(),
         fingrid: None,
         weather: None,
     };
@@ -195,6 +211,7 @@ async fn a_run_past_its_deadline_is_cancelled_and_the_schedule_continues() {
     let calls: Calls = Arc::default();
     let jobs = Jobs {
         price: price_job(&calls, false, Duration::ZERO),
+        forecast_source: idle_job(),
         fingrid: Some(job),
         weather: None,
     };
@@ -220,6 +237,7 @@ async fn a_panicking_run_does_not_stop_the_schedule() {
     let calls: Calls = Arc::default();
     let jobs = Jobs {
         price: price_job(&calls, false, Duration::ZERO),
+        forecast_source: idle_job(),
         fingrid: None,
         weather: Some(job),
     };
@@ -245,6 +263,7 @@ async fn shutdown_stops_a_running_job_at_its_next_await() {
     let calls: Calls = Arc::default();
     let jobs = Jobs {
         price: price_job(&calls, false, Duration::from_secs(60)),
+        forecast_source: idle_job(),
         fingrid: Some(job),
         weather: None,
     };

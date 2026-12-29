@@ -2,11 +2,15 @@
 //! data, FI and neighbour price lags, and the UTC calendar. Everything here
 //! is pure; the caller passes all data and instants in. Series are keyed by
 //! UTC quarters. The forecast predicts spot c/kWh.
+//!
+//! The API does not serve this model: it serves the external forecast of
+//! [`SourceForecast`].
 
 mod conformal;
 mod conformal_artifact;
 mod correction;
 mod entries;
+mod external;
 mod features;
 mod holiday;
 mod issuance;
@@ -30,6 +34,7 @@ pub use correction::{
     build_correction_examples, correction_feature_names,
 };
 pub use entries::{EntryBand, ForecastEntry, to_forecast_entries, to_forecast_entries_at};
+pub use external::{MalformedSource, REASON_SOURCE_UNAVAILABLE, SourceForecast, SourceUnusable};
 pub use features::{
     BuiltTraining, FEATURE_COUNT, FEATURE_NAMES, FeatureContext, LatestPublishedRule,
     NEIGHBOR_AREAS, NeighborPrices, PrevDayBasis, PriceIndex, TRAINING_HISTORY_DAYS,

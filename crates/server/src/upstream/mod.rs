@@ -1,5 +1,5 @@
-//! Outbound adapters of Nord Pool, Fingrid, and `OpenWeatherMap`
-//! (STACK-RUST.md §2.3).
+//! Outbound adapters of Nord Pool, the forecast source, Fingrid, and
+//! `OpenWeatherMap` (STACK-RUST.md §2.3).
 //!
 //! One shared [`reqwest::Client`] sends every request: it has an explicit
 //! User-Agent, no redirects, and a deadline for each attempt that includes
@@ -8,6 +8,7 @@
 //! service: an object must be an object, never an array.
 
 pub mod fingrid;
+pub mod forecast_source;
 pub mod nordpool;
 pub mod weather;
 
@@ -41,6 +42,7 @@ impl Default for HttpSettings {
 #[derive(Debug, Clone)]
 pub struct UpstreamUrls {
     pub nordpool: Url,
+    pub forecast_source: Url,
     pub fingrid: Url,
     pub openweathermap: Url,
 }
@@ -55,6 +57,9 @@ impl UpstreamUrls {
         let parse = |url: &str| Url::parse(url).map_err(|_| ClientError);
         Ok(Self {
             nordpool: parse("https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices")?,
+            forecast_source: parse(
+                "https://raw.githubusercontent.com/vividfog/nordpool-predict-fi/main/deploy/prediction.json",
+            )?,
             fingrid: parse("https://data.fingrid.fi/api/data")?,
             openweathermap: parse("https://api.openweathermap.org/data/3.0/onecall")?,
         })

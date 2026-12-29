@@ -258,7 +258,7 @@
             "type": "boolean"
           },
           "generatedAt": {
-            "description": "The data freshness, not the request time: the later of the newest Fingrid forecast issuance (datasets 245 and 165) and the newest arrival of an FI price in the 30-day price history. If neither exists, the time of the computation. A response without a computation (user settings not found, an area other than FI) has the request time.",
+            "description": "The time when the service fetched the served forecast file, not the request time. A response with available false has the request time.",
             "example": "2026-02-28T13:00:00.000Z",
             "type": "string"
           },
@@ -1031,7 +1031,7 @@
     },
     "/api/v1/price/forecast": {
       "get": {
-        "description": "Returns a clearly-labelled price ESTIMATE for the days Nord Pool has not published yet, derived from public Fingrid grid data plus stored price history using simple closed-form math (no ML). Structurally distinct from the real-price endpoints — every money field is named `estimated*` and the response carries `forecast: true`. FI only; other areas return available:false. When data is insufficient the response is degraded/low-confidence rather than a confident guess.",
+        "description": "Returns a clearly-labelled price ESTIMATE for the days Nord Pool has not published yet. The estimate is the external FI forecast of nordpool-predict-fi (https://github.com/vividfog/nordpool-predict-fi, MIT) without its VAT; each hour price applies to its four quarters, and your contract terms give the total. The response has no bands. Structurally distinct from the real-price endpoints — every money field is named `estimated*` and the response carries `forecast: true`. FI only; other areas return available:false. When the source file is missing, stale, or does not cover the whole forecast window, the response is available:false with the reason 'Forecast source unavailable'.",
         "parameters": [
           {
             "description": "Delivery area. The forecast is FI-only; other areas return available:false.",
