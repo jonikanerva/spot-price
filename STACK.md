@@ -901,12 +901,12 @@ unavailable tool is a gap, not a pass.
   test server runs PostgreSQL 19.0 in a local container; production runs
   PostgreSQL 19 on Neon with `sslmode=verify-full`. Run a journey check when
   the request or `VISION.md` names a journey.
-- **Release:** before merge, the owner-run schema snapshot and precheck when
-  §15 asks for them. After release, the deployed version, the §15
-  post-release checks, and the Railpack plan in the Railway build log after
-  a change to `railpack.json` or to a package field that
-  `crates/server/Cargo.toml` repeats (§15). A local macOS build is not the
-  Linux artifact.
+- **Release:** before merge, the Railpack plan after a change to
+  `railpack.json`, to `rust-toolchain.toml`, or to a package field that
+  `crates/server/Cargo.toml` repeats (§15), and the owner-run schema
+  snapshot and precheck when §15 asks for them. After release, the
+  deployed version and the §15 post-release checks. A local macOS build is
+  not the Linux artifact.
 
 ### Golden files
 
@@ -957,11 +957,12 @@ spot-price-server`; Cargo must print `Compiling spot-price-server`.
 `SQLX_OFFLINE=true` is required: the build gets the service variable
 `DATABASE_URL`, and the SQLx macros would otherwise connect to the
 production database. Railpack cannot read inherited package fields in the
-binary crate, so `crates/server/Cargo.toml` repeats them. After a change to
-`railpack.json` or to one of these repeated fields, check the plan that
-Railpack prints in the Railway build log of the deploy, after the merge.
-Any other manifest change, such as a dependency line or a version bump,
-needs no plan check.
+binary crate, so `crates/server/Cargo.toml` repeats them. Before the merge
+of a change to `railpack.json`, to `rust-toolchain.toml`, or to one of
+these repeated fields, check the plan: `mise x github:railwayapp/railpack
+-- railpack info --show-plan .` (no project tool; mise fetches Railpack for
+the call). Any other manifest change, such as a dependency line or a
+dependency version, needs no plan check.
 
 ### Service settings (in Railway)
 
@@ -1031,9 +1032,8 @@ needs no plan check.
    - `BETTER_AUTH_URL` is exactly `https://spot.calmdonut.com`: no trailing
      slash, no path. The `Origin` check compares it byte for byte.
 
-3. Merge. Watch the build log: the Railpack version, the plan when Build and
-   start asks for it, Rust 1.101.0, the offline build,
-   `migrations are up to date`, and a passing healthcheck.
+3. Merge. Watch the build log: the Railpack version, Rust 1.101.0, the
+   offline build, `migrations are up to date`, and a passing healthcheck.
 4. Run the post-release checks.
 
 ### Post-release checks (read-only)
@@ -1105,4 +1105,4 @@ and an API key.
 
 Review toolchain and dependency upgrades with the same evidence. After a
 query or migration change, run `mise run sqlx:prepare` and commit `.sqlx`.
-After a Railpack change, compare the plan in the Railway build log again.
+After a Railpack change, compare the plan again.
