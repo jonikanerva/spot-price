@@ -6,6 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::ForecastError;
 use super::pipeline::ForecastResult;
+use super::series::ForecastSpotPoint;
 
 /// The band of one entry. Contract terms are monotone in spot, so
 /// `total_low <= total <= total_high` holds when `spot_low <= spot <= spot_high`.
@@ -51,27 +52,27 @@ pub fn to_forecast_entries<F>(
 where
     F: Fn(f64, i8) -> f64,
 {
-    to_forecast_entries_at(result, time_zone, |_, spot, hour| {
+    to_forecast_entries_at(&result.series, time_zone, |_, spot, hour| {
         total_cents_kwh(spot, hour)
     })
 }
 
-/// [`to_forecast_entries`] where `total_cents_kwh(start, spot, local_hour)`
-/// also gets the quarter start, so the contract terms can depend on it.
+/// [`to_forecast_entries`] of a series, where
+/// `total_cents_kwh(start, spot, local_hour)` also gets the quarter start, so
+/// the contract terms can depend on it.
 ///
 /// # Errors
 ///
 /// Returns [`ForecastError::OutOfRange`] when a quarter leaves the Jiff range.
 pub fn to_forecast_entries_at<F>(
-    result: &ForecastResult,
+    series: &[ForecastSpotPoint],
     time_zone: &TimeZone,
     total_cents_kwh: F,
 ) -> Result<Vec<ForecastEntry>, ForecastError>
 where
     F: Fn(Timestamp, f64, i8) -> f64,
 {
-    result
-        .series
+    series
         .iter()
         .map(|point| {
             let start = point.start.timestamp()?;

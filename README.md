@@ -10,7 +10,7 @@ Spot Price fetches day-ahead electricity prices from Nord Pool, combines them wi
 - **Cheapest contiguous window** for scheduling flexible loads (EV charging, water heater, sauna, etc.)
 - **Today's and tomorrow's prices** as quarter-hourly time series
 - **Historical prices** for an inclusive local date range (up to 31 days)
-- **A clearly-labelled FI price estimate** for the days Nord Pool has not published yet (derived from public Fingrid grid data — never presented as a published price)
+- **A clearly-labelled FI price estimate** for the days Nord Pool has not published yet (the external forecast of [nordpool-predict-fi](https://github.com/vividfog/nordpool-predict-fi) — never presented as a published price)
 
 Supports all 21 Nord Pool delivery areas across the Nordics, Baltics, and Central Europe.
 
@@ -23,7 +23,7 @@ Supports all 21 Nord Pool delivery areas across the Nordics, Baltics, and Centra
 | Database   | PostgreSQL via [SQLx](https://docs.rs/sqlx) (checked queries, no ORM)      |
 | Time       | [Jiff](https://docs.rs/jiff) with the bundled time zone database           |
 | Auth       | Username and password (Better Auth-compatible scrypt hashes), API keys     |
-| Scheduling | In-process jobs (croner): Nord Pool, Fingrid, OpenWeatherMap               |
+| Scheduling | In-process jobs (croner): Nord Pool, forecast, Fingrid, OpenWeatherMap     |
 | Testing    | nextest, golden files from the former TypeScript service, Playwright       |
 | Hosting    | Railway for the service (Railpack, `railpack.json`); Neon for the database |
 
@@ -79,9 +79,9 @@ Each interval uses the contract terms that applied at that interval: the terms v
 | --------- | -------- | ---------------------------------------------------------------------------------------------- |
 | `area`    | No       | Delivery area (default: `FI`). The forecast is FI-only; other areas return `available: false`. |
 
-The forecast is a **clearly-labelled estimate**, not a published price. Every money field is named `estimatedSpotCentsKwh` / `estimatedTotalCentsKwh`, each entry carries `estimated: true`, and the response carries `forecast: true` — so it shares no money-field name with the real-price endpoints and a misrouted consumer cannot read an estimate as a published price. Check `available`, `degraded`, and `confidence` (`normal` / `low`): the response degrades to low confidence rather than returning a confident guess when grid data is insufficient. The estimate is derived from public Fingrid grid data plus stored price history using simple closed-form math — there is no ML or price prediction.
+The forecast is a **clearly-labelled estimate**, not a published price. Every money field is named `estimatedSpotCentsKwh` / `estimatedTotalCentsKwh`, each entry carries `estimated: true`, and the response carries `forecast: true` — so it shares no money-field name with the real-price endpoints and a misrouted consumer cannot read an estimate as a published price. Check `available`: when the source file is missing, stale, or does not cover the whole forecast window, the response has `available: false`, `degraded: true`, `confidence: "low"`, and the reason `Forecast source unavailable`. There is no fallback model.
 
-The service computes the forecast once after each data change (at start-up, after each price fetch that stores prices, and after each Fingrid fetch that stores data) and serves that result; your contract terms and time zone apply per request. `generatedAt` is the data freshness, not the request time: the later of the newest Fingrid forecast issuance (datasets 245 and 165) and the newest arrival of an FI price in the 30-day price history. If neither exists, it is the time of the computation.
+The estimate is the FI forecast of nordpool-predict-fi without its VAT. The source has one price for each hour; it applies to the four quarters of that hour. The service fetches the file at start-up, every hour, and after each price fetch that stores prices, and keeps it in memory. Your contract terms and time zone apply per request. `generatedAt` is the time when the service fetched the served file, not the request time.
 
 **`/api/public/spot`**
 
@@ -191,7 +191,7 @@ There is no CI. During development, run `mise run light` and the tests of the ch
 | `DATABASE_URL`           | —                       | PostgreSQL connection string (required)                                                                             |
 | `NODE_ENV`               | `development`           | `production` makes `BETTER_AUTH_URL` required                                                                       |
 | `BETTER_AUTH_URL`        | `http://localhost:3000` | Public origin. It sets the cookie security and the allowed `Origin` of session requests                             |
-| `FINGRID_API_KEY`        | —                       | Fingrid Open Data key. Without it the Fingrid job does not run and the forecast returns `available: false`          |
+| `FINGRID_API_KEY`        | —                       | Fingrid Open Data key. Without it the Fingrid job does not run. The served forecast does not need it                |
 | `OPENWEATHERMAP_API_KEY` | —                       | OpenWeatherMap One Call 3.0 key. Without it the weather job does not run                                            |
 | `LOG_FORMAT`             | `json`                  | `text` gives readable logs                                                                                          |
 | `DATABASE_PUBLIC_URL`    | —                       | Only for `spot-price-tools --db` from a dev machine. For production, the direct Neon URL with `sslmode=verify-full` |
@@ -202,11 +202,12 @@ There is no CI. During development, run `mise run light` and the tests of the ch
 2. Prices are stored in PostgreSQL as raw spot prices in EUR/MWh; Nord Pool's current granularity is 15-minute, and the calculator handles variable interval lengths.
 3. When a user calls the API, their contract settings are applied: `total = (spot + margin + transfer + tax) * (1 + VAT%)`. The settings hold the margin, the transfer prices, and the tax with VAT, as an invoice shows them. The service removes that VAT before it applies the formula.
 4. The cheapest window algorithm finds the optimal contiguous time slot using a weighted sliding window over variable-length intervals.
-5. When `FINGRID_API_KEY` is set, a separate **hourly** job fetches public Fingrid grid series (wind/consumption) into PostgreSQL. The FI forecast endpoint combines those with stored price history using simple closed-form math to produce a clearly-labelled estimate for days Nord Pool has not published yet. This path is fully isolated from the authoritative price job — a Fingrid failure can never affect published prices, and the forecast degrades rather than guessing.
+5. A separate **hourly** job fetches the FI forecast file of [nordpool-predict-fi](https://github.com/vividfog/nordpool-predict-fi) into memory. The FI forecast endpoint serves it as a clearly-labelled estimate for days Nord Pool has not published yet. A failure of this source can never affect published prices; the forecast then says that it is unavailable.
+6. When `FINGRID_API_KEY` is set, another **hourly** job stores public Fingrid grid series (wind/consumption) in PostgreSQL. They are the inputs of the project's own forecast model, which the API no longer serves (`docs/adr/0012`).
 
 ## Backtesting
 
-The forecast's accuracy is measured on demand with the offline `spot-price-tools` binary (`crates/tools`). The release build does not include it, and it never runs in the server process. It replays the issue-time, leakage-guarded rolling-origin backtest and prints MAE / rMAE-vs-naive / sMAPE plus, per horizon (d+1/d+2/d+3), Spearman and precision@N and empirical band coverage.
+The accuracy of the project's own forecast model is measured on demand with the offline `spot-price-tools` binary (`crates/tools`). The release build does not include it, and it never runs in the server process. The API does not serve this model (`docs/adr/0012`). It replays the issue-time, leakage-guarded rolling-origin backtest and prints MAE / rMAE-vs-naive / sMAPE plus, per horizon (d+1/d+2/d+3), Spearman and precision@N and empirical band coverage.
 
 ```bash
 cargo run -p spot-price-tools -- backtest --data crates/tools/data/fixture.json
@@ -220,13 +221,13 @@ cargo run -p spot-price-tools -- regenerate-bands --data <file>
 - `--db --export <file>` snapshots the assembled window; `--data <file>` replays it.
 - `--ab` scores the production model (A) and a variant (B) on the same origins. It also works with `--data`, but not with `--compare`. The variant keys are `ridge_lambda`, `wind_extension_weeks`, `consumption_extension_weeks`, `latest_published` (`before` is production, `at_or_before` is the variant), and `prev_day_basis` (`utc` is production; `delivery` reads the previous CET/CEST delivery day). The paired MAE per horizon is the verdict line.
 
-Prediction bands ship **dark** (`calibrated: false`). `regenerate-bands` rewrites `crates/domain/src/forecast/conformal_artifact.rs` only when the coverage gate clears. A human reviews and commits the result; bands turn on by committing a calibrated artifact.
+Prediction bands ship **dark** (`calibrated: false`). `regenerate-bands` rewrites `crates/domain/src/forecast/conformal_artifact.rs` only when the coverage gate clears. A human reviews and commits the result. The API returns no bands.
 
 ## Data source
 
 Spot prices are sourced from the [Nord Pool Data Portal API](https://dataportal-api.nordpoolgroup.com/api) — the same API used by Home Assistant's official Nord Pool integration ([pynordpool](https://github.com/gjohansson-ST/pynordpool)). Data is owned by Nord Pool.
 
-The FI price **estimate** additionally uses public grid data from [Fingrid Open Data](https://data.fingrid.fi) (the Finnish transmission system operator) — wind and consumption series only. This is the sole input to the forecast besides the stored Nord Pool price history; it is never blended into, or presented as, a published Nord Pool price. The forecast is a clearly-labelled estimate, FI only, and structurally separate from the real-price endpoints.
+The FI price **estimate** is the forecast of [nordpool-predict-fi](https://github.com/vividfog/nordpool-predict-fi) by vividfog (MIT license), read from its public `deploy/prediction.json`. It is never blended into, or presented as, a published Nord Pool price. The forecast is a clearly-labelled estimate, FI only, and structurally separate from the real-price endpoints.
 
 ## License
 

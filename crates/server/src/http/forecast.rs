@@ -1,9 +1,9 @@
 //! `GET /api/v1/price/forecast`: the FI price estimate.
 //!
-//! The model result does not depend on the user. The handler serves the
-//! precomputed result of [`ForecastCache`] and applies the contract terms
-//! and the time zone of the user per request. When no usable result exists,
-//! it builds one per request (`crate::forecast_cache`).
+//! The estimate is the external forecast in the cache
+//! (`crate::forecast_cache`). The handler applies the contract terms and the
+//! time zone of the user per request. It never calls the upstream: without a
+//! usable file it answers `available: false`.
 
 use axum::Extension;
 use axum::extract::{RawQuery, State};
@@ -13,18 +13,17 @@ use jiff::Timestamp;
 use spot_price_domain::areas::Area;
 use spot_price_domain::endpoints::PRICE_UNIT;
 use spot_price_domain::forecast::{
-    FORECAST_AREA, REASON_FI_ONLY, REASON_NO_GRID_DATA, REASON_SETTINGS_NOT_FOUND, RouteForecast,
-    to_forecast_entries_at,
+    FORECAST_AREA, ForecastSpotPoint, REASON_FI_ONLY, REASON_SETTINGS_NOT_FOUND,
+    REASON_SOURCE_UNAVAILABLE, to_forecast_entries_at,
 };
 use spot_price_domain::price::apply_contract_terms;
 use spot_price_domain::settings::ContractSchedule;
 
 use super::api_key::ApiUser;
-use super::dto::{ForecastBandsDto, ForecastEntryDto, ForecastResponseDto};
+use super::dto::{ForecastEntryDto, ForecastResponseDto};
 use super::input::{self, Query};
 use super::price::{Internal, load_schedule, resolution};
 use super::{AppState, wire};
-use crate::forecast_cache::{self, ForecastCache, Snapshot};
 
 /// A forecast estimate for the days that Nord Pool has not published.
 #[utoipa::path(
@@ -32,7 +31,7 @@ use crate::forecast_cache::{self, ForecastCache, Snapshot};
     path = "/api/v1/price/forecast",
     tag = "Forecast",
     summary = "FI price forecast (estimate)",
-    description = "Returns a clearly-labelled price ESTIMATE for the days Nord Pool has not published yet, derived from public Fingrid grid data plus stored price history using simple closed-form math (no ML). Structurally distinct from the real-price endpoints — every money field is named `estimated*` and the response carries `forecast: true`. FI only; other areas return available:false. When data is insufficient the response is degraded/low-confidence rather than a confident guess.",
+    description = "Returns a clearly-labelled price ESTIMATE for the days Nord Pool has not published yet. The estimate is the external FI forecast of nordpool-predict-fi (https://github.com/vividfog/nordpool-predict-fi, MIT) without its VAT; each hour price applies to its four quarters, and your contract terms give the total. The response has no bands. Structurally distinct from the real-price endpoints — every money field is named `estimated*` and the response carries `forecast: true`. FI only; other areas return available:false. When the source file is missing, stale, or does not cover the whole forecast window, the response is available:false with the reason 'Forecast source unavailable'.",
     security(("BearerAuth" = [])),
     params(("area" = Option<String>, Query, description = "Delivery area. The forecast is FI-only; other areas return available:false.")),
     responses(
@@ -85,54 +84,27 @@ async fn answer(state: &AppState, user_id: &str, area: Area) -> Result<Response,
             &unavailable(area, REASON_FI_ONLY, now),
         ));
     }
-    let snapshot = snapshot(state, now).await?;
-    let body = respond(&snapshot, &schedule, area)?;
+    let served = state.forecast.current().and_then(|snapshot| {
+        let series = snapshot.series(now).ok()?;
+        Some((series, snapshot.fetched_at))
+    });
+    let body = match served {
+        Some((series, fetched_at)) => available(&series, fetched_at, &schedule, area)?,
+        None => unavailable(area, REASON_SOURCE_UNAVAILABLE, now),
+    };
     Ok(wire::json(StatusCode::OK, &body))
 }
 
-/// The cached result, or a result built for this request when the cache is
-/// empty or holds a result whose window came from the build clock.
-async fn snapshot(state: &AppState, now: Timestamp) -> Result<std::sync::Arc<Snapshot>, Internal> {
-    if let Some(cached) = cached(&state.forecast) {
-        cached.warn_if_stale(now);
-        return Ok(cached);
-    }
-    match forecast_cache::build(&state.pool, now).await {
-        Ok(built) => Ok(std::sync::Arc::new(built)),
-        Err(error) => {
-            tracing::error!(code = error.code(), "forecast data could not be read");
-            Err(Internal)
-        }
-    }
-}
-
-fn cached(cache: &ForecastCache) -> Option<std::sync::Arc<Snapshot>> {
-    cache
-        .current()
-        .filter(|snapshot| !snapshot.window_from_clock)
-}
-
-/// The response body of a forecast result for one user. Each quarter uses
-/// the contract terms that `schedule` gives for its start. Pure: no I/O and
-/// no clock.
-///
-/// # Errors
-///
-/// Returns [`Internal`] when a quarter leaves the supported time range.
-pub fn respond(
-    snapshot: &Snapshot,
+/// The body of a forecast for one user. Each quarter uses the contract terms
+/// that `schedule` gives for its start.
+fn available(
+    series: &[ForecastSpotPoint],
+    fetched_at: Timestamp,
     schedule: &ContractSchedule,
     area: Area,
 ) -> Result<ForecastResponseDto, Internal> {
-    let generated_at = snapshot.generated_at;
-    let (result, assessment) = match &snapshot.route {
-        RouteForecast::NoGridData => {
-            return Ok(unavailable(area, REASON_NO_GRID_DATA, generated_at));
-        }
-        RouteForecast::Ready { result, assessment } => (result, assessment),
-    };
     let zone = schedule.timezone().time_zone();
-    let entries = to_forecast_entries_at(result, zone, |start, spot, hour| {
+    let entries = to_forecast_entries_at(series, zone, |start, spot, hour| {
         let hour = u8::try_from(hour).unwrap_or(0);
         apply_contract_terms(spot, schedule.settings_at(start), hour).total_cents_kwh
     })
@@ -144,13 +116,13 @@ pub fn respond(
         forecast: true,
         area: area.code().to_owned(),
         available: true,
-        degraded: assessment.degraded,
-        confidence: assessment.confidence.as_str(),
-        reason: assessment.reason,
-        generated_at: wire::iso(generated_at),
+        degraded: false,
+        confidence: "normal",
+        reason: None,
+        generated_at: wire::iso(fetched_at),
         unit: PRICE_UNIT,
         resolution_minutes: resolution(),
-        bands: Some(ForecastBandsDto::shipped()),
+        bands: None,
         entries: entries.iter().map(ForecastEntryDto::from).collect(),
     })
 }

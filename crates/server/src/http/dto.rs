@@ -4,7 +4,7 @@
 //! text.
 
 use serde::Serialize;
-use spot_price_domain::forecast::{CALIBRATED_BANDS, ForecastEntry as DomainEntry};
+use spot_price_domain::forecast::ForecastEntry as DomainEntry;
 use spot_price_domain::price::{PriceWindow, TotalPrice as DomainTotal};
 use utoipa::ToSchema;
 use utoipa::openapi::RefOr;
@@ -423,20 +423,6 @@ pub struct ForecastBandsDto {
     pub generated_at: String,
 }
 
-impl ForecastBandsDto {
-    /// The descriptor of the shipped band artifact.
-    #[must_use]
-    pub fn shipped() -> Self {
-        Self {
-            method: CALIBRATED_BANDS.method.as_str(),
-            nominal_coverage: CALIBRATED_BANDS.nominal_coverage,
-            observed_coverage: CALIBRATED_BANDS.observed_coverage,
-            calibrated: CALIBRATED_BANDS.calibrated,
-            generated_at: CALIBRATED_BANDS.generated_at.to_string(),
-        }
-    }
-}
-
 fn forecast_flag_schema() -> impl Into<RefOr<Schema>> {
     typed(Type::Boolean, true.into()).enum_values(Some([true]))
 }
@@ -463,7 +449,7 @@ pub struct ForecastResponseDto {
     /// Present when available is false or degraded is true
     #[schema(example = "Forecast available for FI only", nullable = false)]
     pub reason: Option<&'static str>,
-    /// The data freshness, not the request time: the later of the newest Fingrid forecast issuance (datasets 245 and 165) and the newest arrival of an FI price in the 30-day price history. If neither exists, the time of the computation. A response without a computation (user settings not found, an area other than FI) has the request time.
+    /// The time when the service fetched the served forecast file, not the request time. A response with available false has the request time.
     #[schema(example = "2026-02-28T13:00:00.000Z")]
     pub generated_at: String,
     #[schema(example = "c/kWh")]

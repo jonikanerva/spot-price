@@ -12,6 +12,7 @@ use spot_price_domain::areas::{ALL_AREAS, Area};
 use spot_price_server::config::Secret;
 use spot_price_server::observability::ALLOWED_FIELDS;
 use spot_price_server::upstream::fingrid::FingridClient;
+use spot_price_server::upstream::forecast_source::{ForecastSourceClient, ForecastSourceError};
 use spot_price_server::upstream::nordpool::{NordPoolClient, NordPoolError, RetrySettings};
 use spot_price_server::upstream::weather::{HELSINKI, WeatherClient};
 use spot_price_server::upstream::{HttpClient, HttpSettings, TransportError};
@@ -20,7 +21,9 @@ use tracing::instrument::WithSubscriber as _;
 use tracing::{Event, Subscriber};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 
-use crate::common::{FakeServer, fingrid, json, nordpool, raw, ts, weather};
+use crate::common::{
+    FakeServer, fingrid, forecast_source, json, nordpool, prediction_file, raw, ts, weather,
+};
 
 fn date() -> jiff::civil::Date {
     jiff::civil::date(2026, 6, 9)
@@ -222,6 +225,61 @@ async fn nordpool_a_refused_connection_is_a_transport_error() {
     assert_eq!(
         client.fetch_day_ahead_prices(date(), &[Area::Fi]).await,
         Err(NordPoolError::Transport(TransportError::Connect))
+    );
+}
+
+// --- Forecast source ---------------------------------------------------------
+
+#[tokio::test]
+async fn forecast_source_fetches_the_file_in_one_request() {
+    let server =
+        FakeServer::start(|_| raw(StatusCode::OK, prediction_file("2026-10-22T21:00:00Z", 219)))
+            .await;
+    forecast_source(&server).fetch().await.unwrap();
+    let requests = server.recorded();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/deploy/prediction.json");
+    assert_eq!(requests[0].query, "");
+    assert_eq!(requests[0].api_key, None);
+}
+
+#[tokio::test]
+async fn forecast_source_gives_a_fixed_error_without_a_retry() {
+    for (status, body, error) in [
+        (
+            StatusCode::NOT_FOUND,
+            "404: Not Found",
+            ForecastSourceError::Status(404),
+        ),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "",
+            ForecastSourceError::Status(500),
+        ),
+        (
+            StatusCode::OK,
+            "<html></html>",
+            ForecastSourceError::Malformed,
+        ),
+        (StatusCode::OK, "[]", ForecastSourceError::Malformed),
+    ] {
+        let server = FakeServer::start(move |_| raw(status, body)).await;
+        assert_eq!(
+            forecast_source(&server).fetch().await.unwrap_err(),
+            error,
+            "{status} {body}"
+        );
+        assert_eq!(server.recorded().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn forecast_source_limits_the_attempt_time() {
+    let server = FakeServer::start(|_| endless_body()).await;
+    let client = ForecastSourceClient::new(short_timeouts(1024), server.url("/"));
+    assert_eq!(
+        client.fetch().await.unwrap_err(),
+        ForecastSourceError::Transport(TransportError::Timeout)
     );
 }
 

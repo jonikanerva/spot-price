@@ -13,11 +13,12 @@ use spot_price_domain::price::apply_contract_terms;
 use spot_price_domain::settings::{Hour, UserId, UserSettings, excl_vat};
 use spot_price_domain::time::UserTimeZone;
 use spot_price_server::clock::FixedClock;
+use spot_price_server::forecast_cache::ForecastCache;
 use spot_price_server::http::{AppState, router};
 use sqlx::PgPool;
 use tower::ServiceExt as _;
 
-use crate::common::{load_golden_seed, ts};
+use crate::common::{FakeServer, forecast_source, load_golden_seed, prediction_file, raw, ts};
 
 /// 14:00 in Helsinki on 2026-11-30, the day before the terms change.
 const EVE: &str = "2026-11-30T12:00:00Z";
@@ -978,7 +979,16 @@ async fn the_forecast_uses_the_terms_of_the_local_date_of_each_quarter(pool: PgP
     .execute(&pool)
     .await
     .unwrap();
-    let app = app_at(pool, "2026-10-24T09:07:30Z");
+    let now = ts("2026-10-24T09:07:30Z");
+    let server =
+        FakeServer::start(|_| raw(StatusCode::OK, prediction_file("2026-10-22T21:00:00Z", 219)))
+            .await;
+    let cache = ForecastCache::default();
+    cache
+        .refresh(&pool, &forecast_source(&server), now, "test")
+        .await;
+    let state = AppState::new(pool, Arc::new(FixedClock(now)), &ORIGIN.parse().unwrap());
+    let app = router(state.with_forecast(cache));
     let forecast = ok(&app, "GET", "/api/v1/price/forecast", ALICE_KEY, None).await;
     let entries = forecast["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 288);
@@ -1023,95 +1033,4 @@ async fn the_forecast_uses_the_terms_of_the_local_date_of_each_quarter(pool: PgP
     );
     assert_eq!(entries[95]["localStart"], "2026-10-26T23:45:00+02:00");
     assert_eq!(entries[96]["start"], "2026-10-26T22:00:00.000Z");
-}
-
-#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn the_forecast_band_totals_use_the_terms_of_each_quarter(pool: PgPool) {
-    use spot_price_domain::forecast::{RouteForecast, SpotBand};
-    use spot_price_server::http::{forecast, price};
-    use spot_price_server::store::user_settings::get_user_settings;
-
-    const ALICE: &str = "goldenUserAlice00000000000000001";
-    let seed = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/golden/http/seed.sql"
-    ))
-    .unwrap();
-    load_golden_seed(&pool, &seed, None).await;
-    sqlx::raw_sql(
-        "INSERT INTO contract_terms
-           (user_id, valid_from, margin_cents_kwh, transfer_day_cents_kwh,
-            transfer_night_cents_kwh, tax_cents_kwh, vat_percent, night_start_hour, night_end_hour)
-         VALUES ('goldenUserAlice00000000000000001', '2026-10-27', 1.5, 4, 2, 3, 24, 23, 6)",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    // The shipped band artifact is not calibrated, so the route has no band
-    // fields. Give every quarter of a real result a band of spot -1 and +2.
-    let mut snapshot = spot_price_server::forecast_cache::build(&pool, ts("2026-10-24T09:07:30Z"))
-        .await
-        .unwrap();
-    let RouteForecast::Ready { result, .. } = &mut snapshot.route else {
-        panic!("the seed gives a forecast");
-    };
-    for point in &mut result.series {
-        point.band = Some(SpotBand {
-            low: point.estimated_spot_cents_kwh - 1.0,
-            high: point.estimated_spot_cents_kwh + 2.0,
-        });
-    }
-    let row = get_user_settings(&pool, ALICE).await.unwrap().unwrap();
-    let schedule = price::schedule_of(&row).unwrap();
-    let body = forecast::respond(&snapshot, &schedule, Area::Fi).unwrap();
-    assert_eq!(body.entries.len(), 288);
-
-    let helsinki = UserTimeZone::parse("Europe/Helsinki").unwrap();
-    let terms = |margin, day, night, tax, vat, start: u8, end: u8| UserSettings {
-        user_id: UserId::new(ALICE.to_owned()),
-        margin_cents_kwh: margin,
-        transfer_day_cents_kwh: day,
-        transfer_night_cents_kwh: night,
-        tax_cents_kwh: tax,
-        vat_percent: vat,
-        night_start_hour: Hour::new(start).unwrap(),
-        night_end_hour: Hour::new(end).unwrap(),
-        timezone: helsinki.clone(),
-        area: Area::Fi,
-    };
-    let old = terms(0.49, 2.92, 1.37, 2.82752, 25.5, 22, 7);
-    // The stored terms of the new version include 24 % VAT.
-    let excl = |incl_vat| excl_vat(incl_vat, 24.0).unwrap();
-    let new = terms(excl(1.5), excl(4.0), excl(2.0), excl(3.0), 24.0, 23, 6);
-    let mut new_quarters = 0;
-    for entry in &body.entries {
-        let (date, hour) = (
-            &entry.local_start[..10],
-            entry.local_start[11..13].parse::<u8>().unwrap(),
-        );
-        let settings = if date < "2026-10-27" {
-            &old
-        } else {
-            new_quarters += 1;
-            &new
-        };
-        let total = |spot: f64| apply_contract_terms(spot, settings, hour).total_cents_kwh;
-        let spot = entry.estimated_spot_cents_kwh;
-        assert_eq!(
-            (
-                entry.estimated_total_low_cents_kwh,
-                entry.estimated_total_cents_kwh,
-                entry.estimated_total_high_cents_kwh
-            ),
-            (
-                Some(total(spot - 1.0)),
-                total(spot),
-                Some(total(spot + 2.0))
-            ),
-            "{}",
-            entry.local_start
-        );
-    }
-    assert_eq!(new_quarters, 192);
 }

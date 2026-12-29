@@ -14,6 +14,7 @@ use crate::forecast_cache::ForecastCache;
 use crate::http::{AppState, router};
 use crate::jobs::{self, JobContext, scheduler};
 use crate::upstream::fingrid::FingridClient;
+use crate::upstream::forecast_source::ForecastSourceClient;
 use crate::upstream::nordpool::{NordPoolClient, RetrySettings};
 use crate::upstream::weather::WeatherClient;
 use crate::upstream::{HttpClient, HttpSettings, UpstreamUrls};
@@ -30,9 +31,6 @@ const MIGRATE_DEADLINE: Duration = Duration::from_secs(120);
 
 /// The deadline of the start-up schema check.
 const SCHEMA_CHECK_DEADLINE: Duration = Duration::from_secs(30);
-
-/// The time limit of the forecast computation at start-up.
-const FORECAST_STARTUP_DEADLINE: Duration = Duration::from_secs(60);
 
 /// Applies the pending migrations and exits. The release runs this before
 /// `serve`.
@@ -83,7 +81,7 @@ pub async fn serve(config: Config) -> Result<(), &'static str> {
         if config.fingrid_api_key.is_none() {
             tracing::warn!(
                 stage = "config",
-                "forecast disabled: FINGRID_API_KEY is not set; the forecast endpoint answers available:false"
+                "Fingrid collection disabled: FINGRID_API_KEY is not set"
             );
         }
         if config.openweathermap_api_key.is_none() {
@@ -108,6 +106,7 @@ pub async fn serve(config: Config) -> Result<(), &'static str> {
     let context = JobContext {
         pool: pool.clone(),
         nordpool: NordPoolClient::new(http.clone(), urls.nordpool, RetrySettings::default()),
+        forecast_source: ForecastSourceClient::new(http.clone(), urls.forecast_source),
         fingrid: FingridClient::new(http.clone(), urls.fingrid),
         weather: WeatherClient::new(http, urls.openweathermap),
         clock: clock.clone(),
@@ -128,8 +127,7 @@ pub async fn serve(config: Config) -> Result<(), &'static str> {
         config.fingrid_api_key.clone(),
         config.openweathermap_api_key.clone(),
     );
-    let mut tasks = scheduler::start(job_set, &clock, &stopped).map_err(|_| "scheduler")?;
-    tasks.spawn(startup_forecast(context.clone(), stopped.clone()));
+    let tasks = scheduler::start(job_set, &clock, &stopped).map_err(|_| "scheduler")?;
 
     let shutdown = async move {
         shutdown_signal().await;
@@ -164,28 +162,6 @@ pub async fn serve(config: Config) -> Result<(), &'static str> {
     }
     tracing::info!(stage = "shutdown", "service stopped");
     outcome
-}
-
-/// Computes the forecast once at start-up, so the first requests use the
-/// precomputed result. A failure or a timeout leaves the cache empty; the
-/// handler then computes per request until the next job run.
-pub async fn startup_forecast(context: JobContext, mut stopped: watch::Receiver<bool>) {
-    let refresh = context
-        .forecast
-        .refresh(&context.pool, context.clock.now(), "startup");
-    tokio::select! {
-        outcome = tokio::time::timeout(FORECAST_STARTUP_DEADLINE, refresh) => {
-            if outcome.is_err() {
-                tracing::warn!(
-                    job = "forecast",
-                    stage = "startup",
-                    code = "deadline",
-                    "the start-up forecast did not finish in time"
-                );
-            }
-        }
-        _ = stopped.wait_for(|stop| *stop) => {}
-    }
 }
 
 /// Waits for the job tasks to stop, then aborts the rest. A job stopped at

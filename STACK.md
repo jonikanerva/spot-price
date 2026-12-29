@@ -2,7 +2,7 @@
 
 > One Rust service serves the spot-price REST API, a small server-rendered
 > setup page, and the OpenAPI document. It runs the scheduled Nord Pool,
-> Fingrid, and OpenWeatherMap fetch jobs in the same process. Axum, Tokio,
+> forecast source, Fingrid, and OpenWeatherMap fetch jobs in the same process. Axum, Tokio,
 > and Tower provide HTTP and concurrency. SQLx gives checked SQL on
 > PostgreSQL. Jiff represents time. There is no browser application build.
 
@@ -53,8 +53,8 @@ grants no authority beyond `CLAUDE.md`.
   one HTML document with one inline script, rendered once at start-up.
 - **Critical execution paths:** (1) API request: key check, rate limit,
   query validation, store read, domain calculation, JSON writer; (2) the
-  day-ahead price fetch job. Blocking work (scrypt, the forecast fit) runs on
-  the blocking pool, not on async request tasks.
+  day-ahead price fetch job. Blocking work (scrypt) runs on the
+  blocking pool, not on async request tasks.
 - **Applicable states:** Handle the loading, empty, and error states the
   owner can meet in that view. API answers are a typed success or a typed
   error. When Nord Pool has not published, the answer is `available: false`
@@ -172,14 +172,17 @@ cargo-deny, cargo-nextest, cargo-shear, and Gitleaks.
   (docs/adr/0003). `crates/server/tests/golden/http/` holds 91 recorded cases
   of the TypeScript service; `golden_http.rs` replays them. The test lists
   each intentional difference and fails when one stops occurring. The
-  `forecast-values` kind accepts a forecast body that equals the recorded
-  body byte for byte after it masks the `estimated*CentsKwh` values; each
-  masked value must be a finite JSON number. The forecast training rule
-  (`LatestPublishedRule::Before`) and the within-day shape (the four-week
-  weekday mean, §9) differ from the TypeScript service.
-  The `generated-at` kind sets a differing `generatedAt` of a forecast body
-  to the recorded value before the other body checks, so one step can list
-  both `generated-at` and `forecast-values`.
+  `forecast-source` kind accepts a forecast body that equals the recorded
+  body byte for byte after it removes the recorded `bands` and masks the
+  `estimated*CentsKwh` values; each masked value must be a finite JSON
+  number. The replay serves the forecast from a local stub of the forecast
+  source (§9). Three recorded forecast bodies were unavailable or degraded
+  because the TypeScript model had too little data. The Rust body is a
+  normal forecast there. The `forecast-no-own-model` kind accepts it when it
+  passes the `forecast-source` check against the recorded body with the
+  fields of a normal forecast. The unavailable recording has no entries, so
+  that case uses the recorded body of `forecast-success`, which has the same
+  user, clock, and FI prices.
   The `tomorrow-available` kind sets a `"tomorrowAvailable":false` of a body
   to `true` when the recorded body has `true`, before the other body checks.
   The Rust service is true only when the store has every quarter of the next
@@ -210,8 +213,8 @@ cargo-deny, cargo-nextest, cargo-shear, and Gitleaks.
 - `contract/openapi.json` is the export of `spot-price export-openapi`. The
   `contract:check` task fails on drift. `contract.rs` compares it with the
   TypeScript document field by field. Its list `INTENTIONAL` holds the
-  intentional differences: the `description` of `generatedAt` in the
-  forecast response schema, and the contract terms versions (`validFrom`,
+  intentional differences: the descriptions of the forecast route and of its
+  `generatedAt`, the contract terms versions (`validFrom`,
   the two version routes, and the descriptions of the changed routes), and
   the settings prices with VAT (the `InclVat` field names and the
   descriptions that say which prices have VAT). The
@@ -236,7 +239,8 @@ cargo-deny, cargo-nextest, cargo-shear, and Gitleaks.
   and logs `contract_terms_missing`.
 - Adapters map every failure to a fixed kind. Transport error text never
   leaves the adapter, because it can contain a URL with a key.
-- Upstream data: an invalid Nord Pool entry is left out; an invalid Fingrid
+- Upstream data: an invalid Nord Pool entry is left out; an invalid row of
+  the forecast source file rejects the whole file; an invalid Fingrid
   record degrades the whole response; the OpenWeatherMap hourly and daily
   blocks degrade separately (§9).
 
@@ -248,10 +252,18 @@ connect timeout 10 s, a 30 s deadline per attempt that covers the body, and a
 
 - **Nord Pool:** `GET dataportal-api.nordpoolgroup.com/api/DayAheadPrices`
   for all 21 areas in one call; 3 attempts, 7 s apart.
+- **Forecast source:** `GET raw.githubusercontent.com`, path
+  `/vividfog/nordpool-predict-fi/main/deploy/prediction.json`; the public FI
+  forecast file of nordpool-predict-fi (MIT, docs/adr/0012). No key, one
+  attempt, no retry. The body is a JSON array of
+  `[epoch millisecond, c/kWh with VAT 25.5 %]` rows, one for each UTC hour.
+  An empty array, a value that is not a number, a price that is not finite,
+  or a time that is not a full hour makes the file malformed.
 - **Fingrid:** `GET data.fingrid.fi/api/data`, header `x-api-key`; no
   retry, never throws. Each run sends two requests, 2 s apart, because
   Fingrid allows one request every 2 s per key. The first request gets
-  datasets 245, 75, 165, 124 for the served forecast. The second request
+  datasets 245, 75, 165, 124 for the own forecast model, which the API no
+  longer serves (docs/adr/0012). The second request
   gets datasets 166 (consumption forecast, 72 h) and 248 (solar forecast,
   72 h) for `[issued_at − 6 h, now + 73 h)`. A failure of one request does
   not affect the other request. Fingrid answers 401 to a missing or
@@ -556,10 +568,11 @@ connection.
   active. The compute suspends after 5 minutes without queries and closes
   the connections. SQLx replaces a closed connection at the next acquire.
   The rehearsal of 2026-11-16 showed the suspend with `serve` running. The
-  database work comes at HH:00 (the jobs, the forecast recompute, and Home
-  Assistant) and at HH:30 (Home Assistant), and every 10 minutes in the
-  price burst of 12:00–13:59 Europe/Oslo. The estimate is about 43
-  CU-hours a month at 0.25 CU. A `min_connections` above 0, a new periodic
+  database work comes at HH:00 (the jobs and Home Assistant), at HH:05 (the
+  latest FI price for the forecast window, §9), at HH:30 (Home Assistant),
+  and every 10 minutes in the price burst of 12:00–13:59 Europe/Oslo. The
+  estimate is about 58 CU-hours a month at 0.25 CU: 43 without the HH:05
+  query, which keeps the compute active about 5 minutes longer each hour. A `min_connections` above 0, a new periodic
   query, or an uptime check of `/health` keeps the compute active longer
   (0.25 CU for 730 hours is about 182 CU-hours) and needs a new estimate.
 - **Neon Free plan limits** (read 2026-11-16): 100 CU-hours a month, 1 GB
@@ -613,7 +626,8 @@ connection.
   `start_time >= issued_at − VINTAGE_BACKFILL_HOURS` (6 h). Pruned by
   `issued_at` beyond `VINTAGE_RETENTION_DAYS` (730), for every dataset,
   after a successful first Fingrid request (§2.3). The served forecast reads
-  only 245 and 165; 166 and 248 are archived for offline evaluation. At 730
+  none of them. The own forecast model reads 245 and 165; 166 and 248 are
+  archived for offline evaluation. At 730
   days the table holds about 3.0–4.3 GB. The database grows about 5 MB a
   day and passes the 1 GB of the Neon Free plan near March 2027. The owner
   keeps this retention and changes to a paid Neon plan before the database
@@ -621,7 +635,7 @@ connection.
   read shape (do not change):** the latest-per-target read is a LATERAL
   skip-scan on `idx_fingrid_forecasts_target_issued`, not `DISTINCT ON`;
   `DISTINCT ON` sorts every in-range issuance to disk and makes the
-  forecast read take seconds.
+  read take seconds. No request or job runs this read since docs/adr/0012.
 - **`weather_forecasts`, `weather_daily_forecasts`:** append-only per
   issuance; never collapse to the latest issuance. `target_date` is the UTC
   calendar date of `dt`. Pruned beyond `WEATHER_RETENTION_DAYS` (400). The
@@ -761,48 +775,39 @@ or the request path. Runs of one job never overlap. All jobs run once at
 start. These are the only allowed background tasks; a new one needs an
 entry here.
 
-| Job                | Schedule                                                                          | Work                                                                                                                                                                                                                                   |
-| ------------------ | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Day-ahead prices   | `0 */2 * * *` UTC, plus `*/10 12-13 * * *` Europe/Oslo until tomorrow is complete | Nord Pool for today and tomorrow (UTC dates); skip a date when every area has at least `MIN_ENTRIES_PER_AREA` (23) rows. After a run that stored prices, recompute the forecast. Deadline 300 s.                                       |
-| Fingrid grid data  | `0 * * * *` UTC, only with `FINGRID_API_KEY`                                      | Actuals (75, 124) upsert and prune; forecast vintages (245, 165) append and prune (§5). After a run that stored data, recompute the forecast. Then archive vintages of 166 and 248 (§2.3); this step never recomputes. Deadline 120 s. |
-| OpenWeatherMap     | `0 * * * *` UTC, only with `OPENWEATHERMAP_API_KEY`                               | Hourly and daily blocks for two FI points, stored separately; no pruning when every point failed. About 48 calls per day. Deadline 120 s.                                                                                              |
-| Forecast recompute | Once at start (deadline 60 s), then after the price and Fingrid runs above        | Read the forecast inputs (§5), run the model, and swap the result into `ForecastCache` (`std::sync::RwLock<Option<Arc<Snapshot>>>`). A failure keeps the previous result and logs a warning.                                           |
+| Job               | Schedule                                                                          | Work                                                                                                                                                                                           |
+| ----------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Day-ahead prices  | `0 */2 * * *` UTC, plus `*/10 12-13 * * *` Europe/Oslo until tomorrow is complete | Nord Pool for today and tomorrow (UTC dates); skip a date when every area has at least `MIN_ENTRIES_PER_AREA` (23) rows. After a run that stored prices, refresh the forecast. Deadline 300 s. |
+| Fingrid grid data | `0 * * * *` UTC, only with `FINGRID_API_KEY`                                      | Actuals (75, 124) upsert and prune; forecast vintages (245, 165) append and prune (§5). Then archive vintages of 166 and 248 (§2.3). Deadline 120 s.                                           |
+| OpenWeatherMap    | `0 * * * *` UTC, only with `OPENWEATHERMAP_API_KEY`                               | Hourly and daily blocks for two FI points, stored separately; no pruning when every point failed. About 48 calls per day. Deadline 120 s.                                                      |
+| Forecast source   | `5 * * * *` UTC, and after the price runs above                                   | Read the start of the latest stored FI price, fetch the forecast file (§2.3), and keep both in `ForecastCache`, in memory only. No database write. Deadline 60 s.                              |
 
-- **Precomputed forecast:** the model result does not depend on the
-  user. `GET /api/v1/price/forecast` serves the result of `ForecastCache` and
-  applies the contract terms and the time zone of the user per request. The
-  recompute runs in the job that triggers it, after its writes; refreshes
-  are serialised, so an older build cannot replace a newer result. When the
-  cache is empty, or its window came from the clock (no FI price exists), the
-  handler computes per request with the same reads and does not store the
-  result.
-- **Within-day shape of the forecast:** each quarter is the UTC-day mean of
-  the model prediction plus the profile price minus the UTC-day mean of the
-  profile prices. The profile price is the mean of the same local time on
-  the same weekday in each of the last 4 weeks, on Europe/Oslo calendar
-  days (`ForecastOptions::served`). Every week must have a price. A quarter
-  without all 4 prices keeps the flat daily level: a store gap, or a source
-  time in the skipped DST hour. In the repeated DST hour, the source has the
-  UTC offset of the target, else the earlier instant. The 30-day price read
-  window holds every source day; a compile-time assertion keeps it so.
-  `ShapeProfile::Persistence` (24 h earlier, else 168 h) is the rule of the
-  TypeScript service. The golden parity tests use it, and the backtest
-  option `shape_profile=persistence` selects it.
-- **`generatedAt` of a forecast:** the data freshness, not the request
-  instant. It is the later of the newest `fingrid_forecasts.issued_at` of
-  datasets 245 and 165 and the newest `prices.fetched_at` of FI prices with
-  `delivery_start` in `[history_start, series_start)`. When neither exists,
-  it is the instant of the computation. The responses without a computation
-  (settings not found, area other than FI) keep the request instant.
-- **Staleness:** when the newest grid forecast issuance is older than 2 h,
-  the recompute and the first serve of that result log a warning with the
-  code `forecast_stale`.
-- **Grid gaps:** a wind or consumption quarter without a vintage, an
-  actual, or an extension value takes the nearest earlier weeks of actuals,
-  at most 4 weeks back (docs/adr/0007). A quarter that no week fills reads
-  0 MW. The recompute then logs a warning with the code
-  `forecast_grid_missing` and the counts `missing_quarters` and
-  `missing_training_rows`. The API response does not show it.
+- **Served forecast:** `GET /api/v1/price/forecast` answers only from
+  `ForecastCache`; the handler never calls the upstream. The domain removes
+  the VAT (÷ 1.255), holds each hour over its four quarters, and keeps the
+  forecast window: `FORECAST_DAYS` (3) days after the last stored FI price,
+  or from the request instant when no FI price is stored.
+  The contract terms and the time zone of the user apply per request.
+  Refreshes are serialised. A failed fetch or a malformed file drops the
+  previous file and logs a warning with the code `forecast_source_fetch`;
+  the forecast is unavailable until the next good fetch. A failed database
+  read skips the fetch and keeps the previous state.
+- **Staleness of the forecast file:** its first row is midnight in
+  Europe/Helsinki on the day before the file was made. The file is valid on
+  the day it was made and on the next day: the first row must be at or after
+  Helsinki midnight of today − 2 calendar days. The handler checks this with
+  the request clock.
+- **Unavailable forecast:** without a file, with a stale file, or when the
+  file misses an hour of the window, the answer is 200 with
+  `available: false` and the reason `Forecast source unavailable`. There is
+  no fallback to another model. A refresh logs a warning with the code
+  `forecast_source_stale` or `forecast_source_uncovered`.
+- **`generatedAt` of a forecast:** the instant of the fetch of the served
+  file, not the request instant. A response with `available: false` has the
+  request instant.
+- **Own forecast model:** `crates/domain/src/forecast/` and `crates/tools`
+  still hold it, and the Fingrid and weather jobs still store their data.
+  Only the offline tools run it. A later PR removes them (docs/adr/0012).
 
 - **Shutdown:** SIGTERM or SIGINT stops accepting connections and signals the
   jobs. Active requests get 10 s; jobs get 5 s, then they are aborted; the
@@ -915,9 +920,9 @@ tools golden files record how they were produced from the TypeScript
 service. The TypeScript service is gone from the tree; regenerate them only
 from the port PR's history. Exception: the synthetic backtest sections of
 `crates/tools/tests/golden/backtest_expected.json` come from the Rust tools,
-because the backtest now follows the served forecast. Their README gives the
-regeneration command. The HTTP forecast bodies stay TypeScript output; their
-estimate numbers differ through `forecast-values` entries (§2.1). A golden
+because the backtest follows the own forecast model of the Rust service.
+Their README gives the regeneration command. The HTTP forecast bodies stay
+TypeScript output; they differ through `forecast-source` entries (§2.1). A golden
 change is a contract change.
 
 ---

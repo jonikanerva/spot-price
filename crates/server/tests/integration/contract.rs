@@ -20,14 +20,16 @@ const HOME: &str = include_str!("../fixtures/ui-home.html");
 
 /// The differences from the TypeScript document, by design, as
 /// [`differences`] reports them. The test fails on any other difference and
-/// on a listed difference that no longer occurs. After the first entry, the
-/// entries are these two changes:
+/// on a listed difference that no longer occurs. The entries are these three
+/// changes:
+/// - The external forecast source: the descriptions of the forecast route
+///   and of its `generatedAt`.
 /// - The money fields of the settings include VAT and have `InclVat` in the
 ///   name. The price fields of `TotalPrice` say that they have no VAT.
 /// - The versioned contract terms: `validFrom` in the settings schema and
 ///   the settings body, the two version routes and their schemas, and the
 ///   descriptions that state the new behaviour.
-pub const INTENTIONAL: [&str; 34] = [
+pub const INTENTIONAL: [&str; 35] = [
     "/components/schemas/ForecastResponse/properties/generatedAt/description: extra",
     "/components/schemas/TotalPrice/properties/marginCentsKwh/description: extra",
     "/components/schemas/TotalPrice/properties/taxCentsKwh/description: extra",
@@ -59,6 +61,7 @@ pub const INTENTIONAL: [&str; 34] = [
     "/paths/~1api~1v1~1me~1settings/put/requestBody/content/application~1json/schema/properties/transferNightInclVatCentsKwh: extra",
     "/paths/~1api~1v1~1me~1settings/put/requestBody/content/application~1json/schema/properties/validFrom: extra",
     r#"/paths/~1api~1v1~1me~1settings/put/responses/400/description: want "Validation error" got "Validation error, or the version limit is reached""#,
+    r#"/paths/~1api~1v1~1price~1forecast/get/description: want "Returns a clearly-labelled price ESTIMATE for the days Nord Pool has not published yet, derived from public Fingrid grid data plus stored price history using simple closed-form math (no ML). Structurally distinct from the real-price endpoints — every money field is named `estimated*` and the response carries `forecast: true`. FI only; other areas return available:false. When data is insufficient the response is degraded/low-confidence rather than a confident guess." got "Returns a clearly-labelled price ESTIMATE for the days Nord Pool has not published yet. The estimate is the external FI forecast of nordpool-predict-fi (https://github.com/vividfog/nordpool-predict-fi, MIT) without its VAT; each hour price applies to its four quarters, and your contract terms give the total. The response has no bands. Structurally distinct from the real-price endpoints — every money field is named `estimated*` and the response carries `forecast: true`. FI only; other areas return available:false. When the source file is missing, stale, or does not cover the whole forecast window, the response is available:false with the reason 'Forecast source unavailable'.""#,
     r#"/paths/~1api~1v1~1price~1history/get/description: want "Returns all stored total prices for the inclusive local date range [from, to]. Totals apply the user's CURRENT contract settings to the historical public spot prices — there is no historical settings versioning. Dates are YYYY-MM-DD interpreted in the user's timezone; the maximum span is 31 days (inclusive). Check the 'available' field: it is false with an empty 'prices' array when no data is stored for the range." got "Returns all stored total prices for the inclusive local date range [from, to]. Each interval uses the contract terms that applied at that interval: the terms version of the local date of the interval start. Dates are YYYY-MM-DD interpreted in the user's timezone; the maximum span is 31 days (inclusive). Check the 'available' field: it is false with an empty 'prices' array when no data is stored for the range.""#,
     "/paths//api/v1/me/settings/versions: extra",
     "/paths//api/v1/me/settings/versions/{validFrom}: extra",
