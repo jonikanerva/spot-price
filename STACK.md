@@ -901,9 +901,10 @@ unavailable tool is a gap, not a pass.
   test server runs PostgreSQL 19.0 in a local container; production runs
   PostgreSQL 19 on Neon with `sslmode=verify-full`. Run a journey check when
   the request or `VISION.md` names a journey.
-- **Release:** before merge, the Railpack plan after a change to a manifest
-  or to `railpack.json` (§15), and the owner-run schema snapshot and
-  precheck when §15 asks for them. After release, the
+- **Release:** before merge, the Railpack plan after a change to
+  `railpack.json`, to `rust-toolchain.toml`, or to a package field that
+  `crates/server/Cargo.toml` repeats (§15), and the owner-run schema
+  snapshot and precheck when §15 asks for them. After release, the
   deployed version and the §15 post-release checks. A local macOS build is
   not the Linux artifact.
 
@@ -956,8 +957,12 @@ spot-price-server`; Cargo must print `Compiling spot-price-server`.
 `SQLX_OFFLINE=true` is required: the build gets the service variable
 `DATABASE_URL`, and the SQLx macros would otherwise connect to the
 production database. Railpack cannot read inherited package fields in the
-binary crate, so `crates/server/Cargo.toml` repeats them. Check `railpack
-info --show-plan .` after a change to a manifest or to `railpack.json`.
+binary crate, so `crates/server/Cargo.toml` repeats them. Before the merge
+of a change to `railpack.json`, to `rust-toolchain.toml`, or to one of
+these repeated fields, check the plan: `mise x github:railwayapp/railpack
+-- railpack info --show-plan .` (no project tool; mise fetches Railpack for
+the call). Any other manifest change, such as a dependency line or a
+dependency version, needs no plan check.
 
 ### Service settings (in Railway)
 
