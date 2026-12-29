@@ -671,11 +671,11 @@ Exact versions are pinned in `Cargo.toml`. The lead approved the set on
 | Dependency                   | Version            | Why it earns its place                                                                                       |
 | ---------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
 | axum                         | 0.8.9              | HTTP routing and extraction                                                                                  |
-| tokio                        | 1.55.0             | Async runtime, timers, signals, blocking pool                                                                |
+| tokio                        | 1.55.1             | Async runtime, timers, signals, blocking pool                                                                |
 | tower-http                   | 0.7.1              | `CatchPanicLayer`, header layers. reqwest 0.13.5 still brings 0.6.11: two copies until reqwest moves to 0.7. |
 | tower (dev)                  | 0.5.3              | `ServiceExt::oneshot` in router tests                                                                        |
 | serde / serde_json           | 1.0.230 / 1.0.157  | Wire types. `float_roundtrip` parses numbers like JavaScript.                                                |
-| thiserror                    | 2.0.24             | Error enums with fixed text                                                                                  |
+| thiserror                    | 2.0.27             | Error enums with fixed text                                                                                  |
 | jiff / jiff-sqlx             | 1.1.1 / 1.0.0      | Time values with the bundled tzdb, and their SQLx encoding                                                   |
 | croner                       | 5.1.2              | Cron schedules with Jiff types                                                                               |
 | sqlx                         | 0.9.1              | PostgreSQL, checked macros, migrations, `#[sqlx::test]`, TLS (rustls, aws-lc-rs)                             |
