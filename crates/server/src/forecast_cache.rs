@@ -1,9 +1,10 @@
 //! The served FI forecast in memory (STACK.md §9).
 //!
-//! The cache holds the last valid file of the forecast source and the
-//! forecast window. The refreshes run at start-up, every hour, and after a
-//! price run that stored prices, because a new price moves the window. The
-//! handler reads only the cache and never calls the upstream.
+//! The cache holds the file of the last fetch, when that fetch succeeded, and
+//! the latest stored FI price start, which sets the forecast window. The
+//! refreshes run at start-up, every hour, and after a price run that stored
+//! prices, because a new price moves the window. The handler reads only the
+//! cache and never calls the upstream.
 
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -17,14 +18,16 @@ use sqlx::PgPool;
 use crate::store::prices;
 use crate::upstream::forecast_source::ForecastSourceClient;
 
-/// One fetched file and the window that it must answer.
+/// One fetched file and the latest FI price at its fetch.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub source: Arc<SourceForecast>,
     /// The instant of the fetch of `source`: the `generatedAt` of the
     /// response.
     pub fetched_at: Timestamp,
-    pub window: ForecastWindow,
+    /// The start of the latest stored FI price. Without one, the forecast
+    /// window starts at the request instant.
+    pub last_published: Option<Timestamp>,
 }
 
 impl Snapshot {
@@ -35,7 +38,10 @@ impl Snapshot {
     /// Returns [`SourceUnusable`] when the file is stale at `now` or does
     /// not cover the window.
     pub fn series(&self, now: Timestamp) -> Result<Vec<ForecastSpotPoint>, SourceUnusable> {
-        self.source.series(&self.window, now)
+        // No file covers a window that leaves the time range.
+        let window =
+            ForecastWindow::new(self.last_published, now).map_err(|_| SourceUnusable::Uncovered)?;
+        self.source.series(&window, now)
     }
 }
 
@@ -54,7 +60,8 @@ struct Inner {
 }
 
 impl ForecastCache {
-    /// The current snapshot, or `None` before the first successful fetch.
+    /// The current snapshot, or `None` when the last fetch failed or no fetch
+    /// has run.
     #[must_use]
     pub fn current(&self) -> Option<Snapshot> {
         self.inner
@@ -64,10 +71,10 @@ impl ForecastCache {
             .clone()
     }
 
-    /// Reads the window from the latest stored FI price and fetches the
-    /// file. A failed fetch keeps the previous file with the new window. A
-    /// failed window read keeps the previous snapshot. `trigger` is the
-    /// label of the log lines.
+    /// Reads the latest stored FI price start and fetches the file. A failed
+    /// fetch or a malformed file drops the previous file. A failed database
+    /// read is not a failure of the source: it skips the fetch and keeps the
+    /// previous snapshot. `trigger` is the label of the log lines.
     pub async fn refresh(
         &self,
         pool: &PgPool,
@@ -77,18 +84,14 @@ impl ForecastCache {
     ) {
         let _serial = self.inner.refresh.lock().await;
         let now = truncate_to_millisecond(now);
-        let window = match prices::get_latest_delivery_start(pool, FORECAST_AREA).await {
-            Ok(last) => ForecastWindow::new(last, now).map_err(|_| "time_range"),
-            Err(error) => Err(error.code()),
-        };
-        let window = match window {
-            Ok(window) => window,
-            Err(reason) => {
+        let last_published = match prices::get_latest_delivery_start(pool, FORECAST_AREA).await {
+            Ok(last_published) => last_published,
+            Err(error) => {
                 tracing::warn!(
                     job = "forecast_source",
                     stage = trigger,
                     code = "forecast_window",
-                    reason,
+                    reason = error.code(),
                     "the forecast window could not be read; the previous forecast stays"
                 );
                 return;
@@ -104,7 +107,7 @@ impl ForecastCache {
                 Some(Snapshot {
                     source: Arc::new(source),
                     fetched_at: now,
-                    window,
+                    last_published,
                 })
             }
             Err(error) => {
@@ -113,14 +116,14 @@ impl ForecastCache {
                     stage = trigger,
                     code = "forecast_source_fetch",
                     reason = error.code(),
-                    "the forecast source fetch failed; the previous file stays"
+                    "the forecast source fetch failed; the forecast is unavailable"
                 );
-                self.current()
-                    .map(|previous| Snapshot { window, ..previous })
+                None
             }
         };
-        let Some(snapshot) = snapshot else { return };
-        if let Err(unusable) = snapshot.series(now) {
+        if let Some(snapshot) = &snapshot
+            && let Err(unusable) = snapshot.series(now)
+        {
             tracing::warn!(
                 job = "forecast_source",
                 stage = trigger,
@@ -133,6 +136,6 @@ impl ForecastCache {
             .inner
             .current
             .write()
-            .unwrap_or_else(PoisonError::into_inner) = Some(snapshot);
+            .unwrap_or_else(PoisonError::into_inner) = snapshot;
     }
 }

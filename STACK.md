@@ -178,7 +178,11 @@ cargo-deny, cargo-nextest, cargo-shear, and Gitleaks.
   number. The replay serves the forecast from a local stub of the forecast
   source (§9). Three recorded forecast bodies were unavailable or degraded
   because the TypeScript model had too little data. The Rust body is a
-  normal forecast there, so they are listed with the `body` kind.
+  normal forecast there. The `forecast-no-own-model` kind accepts it when it
+  passes the `forecast-source` check against the recorded body with the
+  fields of a normal forecast. The unavailable recording has no entries, so
+  that case uses the recorded body of `forecast-success`, which has the same
+  user, clock, and FI prices.
   The `tomorrow-available` kind sets a `"tomorrowAvailable":false` of a body
   to `true` when the recorded body has `true`, before the other body checks.
   The Rust service is true only when the store has every quarter of the next
@@ -776,15 +780,18 @@ entry here.
 | Day-ahead prices  | `0 */2 * * *` UTC, plus `*/10 12-13 * * *` Europe/Oslo until tomorrow is complete | Nord Pool for today and tomorrow (UTC dates); skip a date when every area has at least `MIN_ENTRIES_PER_AREA` (23) rows. After a run that stored prices, refresh the forecast. Deadline 300 s. |
 | Fingrid grid data | `0 * * * *` UTC, only with `FINGRID_API_KEY`                                      | Actuals (75, 124) upsert and prune; forecast vintages (245, 165) append and prune (§5). Then archive vintages of 166 and 248 (§2.3). Deadline 120 s.                                           |
 | OpenWeatherMap    | `0 * * * *` UTC, only with `OPENWEATHERMAP_API_KEY`                               | Hourly and daily blocks for two FI points, stored separately; no pruning when every point failed. About 48 calls per day. Deadline 120 s.                                                      |
-| Forecast source   | `5 * * * *` UTC, and after the price runs above                                   | Fetch the forecast file (§2.3), read the forecast window from the latest stored FI price, and keep both in `ForecastCache`, in memory only. No database write. Deadline 60 s.                  |
+| Forecast source   | `5 * * * *` UTC, and after the price runs above                                   | Read the start of the latest stored FI price, fetch the forecast file (§2.3), and keep both in `ForecastCache`, in memory only. No database write. Deadline 60 s.                              |
 
 - **Served forecast:** `GET /api/v1/price/forecast` answers only from
   `ForecastCache`; the handler never calls the upstream. The domain removes
   the VAT (÷ 1.255), holds each hour over its four quarters, and keeps the
-  forecast window: `FORECAST_DAYS` (3) days after the last stored FI price.
+  forecast window: `FORECAST_DAYS` (3) days after the last stored FI price,
+  or from the request instant when no FI price is stored.
   The contract terms and the time zone of the user apply per request.
-  Refreshes are serialised. A failed fetch keeps the previous file with the
-  new window and logs a warning with the code `forecast_source_fetch`.
+  Refreshes are serialised. A failed fetch or a malformed file drops the
+  previous file and logs a warning with the code `forecast_source_fetch`;
+  the forecast is unavailable until the next good fetch. A failed database
+  read skips the fetch and keeps the previous state.
 - **Staleness of the forecast file:** its first row is midnight in
   Europe/Helsinki on the day before the file was made. The file is valid on
   the day it was made and on the next day: the first row must be at or after

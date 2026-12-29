@@ -130,12 +130,12 @@ async fn source(file: String) -> FakeServer {
 }
 
 /// A source that answers the first request with a valid file and the later
-/// requests with HTTP 500.
-async fn source_that_fails_after_one_file() -> FakeServer {
+/// requests with `status` and `body`.
+async fn source_that_fails_after_one_file(status: StatusCode, body: &'static str) -> FakeServer {
     let requests = AtomicUsize::new(0);
     FakeServer::start(move |_| match requests.fetch_add(1, Ordering::SeqCst) {
         0 => raw(StatusCode::OK, prediction_file(FIRST, 219)),
-        _ => raw(StatusCode::INTERNAL_SERVER_ERROR, ""),
+        _ => raw(status, body),
     })
     .await
 }
@@ -242,38 +242,52 @@ async fn a_refresh_warns_about_a_file_that_it_cannot_serve(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
-async fn a_failed_refresh_keeps_the_previous_file_for_the_new_window(pool: PgPool) {
+async fn a_failed_refresh_drops_the_previous_file(pool: PgPool) {
     seed(&pool).await;
-    let server = source_that_fails_after_one_file().await;
+    let later = "2026-10-24T10:05:00Z";
+    for (status, body) in [(StatusCode::NOT_FOUND, ""), (StatusCode::OK, "[]")] {
+        let server = source_that_fails_after_one_file(status, body).await;
+        let cache = ForecastCache::default();
+        refresh(&cache, &pool, &server, NOW).await;
+        let app = app(&pool, later, &cache);
+        assert_eq!(parsed(&forecast(&app, ALICE).await)["available"], true);
+
+        let events = refresh(&cache, &pool, &server, later).await;
+        assert_eq!(
+            events,
+            [warning(
+                "the forecast source fetch failed; the forecast is unavailable",
+                "forecast_source_fetch"
+            )]
+        );
+        assert_eq!(server.recorded().len(), 2);
+        assert_eq!(
+            forecast(&app, ALICE).await,
+            unavailable("2026-10-24T10:05:00.000Z"),
+            "{status}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
+async fn the_window_starts_at_the_request_without_a_stored_price(pool: PgPool) {
+    seed(&pool).await;
+    sqlx::query("DELETE FROM prices WHERE area = 'FI'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let server = source(prediction_file(FIRST, 219)).await;
     let cache = ForecastCache::default();
-    refresh(&cache, &pool, &server, NOW).await;
+    refresh(&cache, &pool, &server, "2026-10-24T09:05:00Z").await;
 
-    // A new published hour moves the window.
-    sqlx::query(
-        "INSERT INTO prices (delivery_start, delivery_end, price_eur_mwh, area) \
-         VALUES ('2026-10-25T22:45:00Z', '2026-10-25T23:00:00Z', 10, 'FI')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    let later = "2026-10-24T11:05:00Z";
-    let events = refresh(&cache, &pool, &server, later).await;
-    assert_eq!(
-        events,
-        [warning(
-            "the forecast source fetch failed; the previous file stays",
-            "forecast_source_fetch"
-        )]
-    );
-    assert_eq!(server.recorded().len(), 2);
-
-    let body = parsed(&forecast(&app(&pool, later, &cache), ALICE).await);
-    assert_eq!(body["available"], true);
-    assert_eq!(body["generatedAt"], "2026-10-24T09:07:30.000Z");
+    let app = app(&pool, "2026-10-24T09:50:00Z", &cache);
+    let body = parsed(&forecast(&app, ALICE).await);
     let entries = body["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 288);
-    assert_eq!(entries[0]["start"], "2026-10-25T23:00:00.000Z");
-    assert_eq!(entries[0]["estimatedSpotCentsKwh"], 75.0);
+    assert_eq!(entries[0]["start"], "2026-10-24T09:45:00.000Z");
+    assert_eq!(entries[0]["estimatedSpotCentsKwh"], 37.0);
+    assert_eq!(entries[1]["estimatedSpotCentsKwh"], 38.0);
+    assert_eq!(entries[287]["end"], "2026-10-27T09:45:00.000Z");
 }
 
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]
@@ -354,7 +368,7 @@ async fn a_price_run_that_stores_prices_moves_the_forecast_window(pool: PgPool) 
     assert_eq!(source_requests(&server), 1);
     // The run stores the FI prices up to 2026-10-26T00:00Z.
     let snapshot = context.forecast.current().unwrap();
-    assert_eq!(snapshot.window.series_start, ts("2026-10-26T00:00:00Z"));
+    assert_eq!(snapshot.last_published, Some(ts("2026-10-25T23:45:00Z")));
 }
 
 #[sqlx::test(migrator = "spot_price_server::db::MIGRATOR")]

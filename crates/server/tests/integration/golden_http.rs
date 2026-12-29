@@ -417,14 +417,24 @@ const INTENTIONAL: &[(&str, usize, &str, &str)] = &[
         "forecast-source",
         FORECAST_SOURCE,
     ),
-    ("forecast-no-fingrid-data", 0, "body", FORECAST_NO_OWN_MODEL),
+    (
+        "forecast-no-fingrid-data",
+        0,
+        "forecast-no-own-model",
+        FORECAST_NO_FINGRID_DATA,
+    ),
     (
         "forecast-thin-history-fallback",
         0,
-        "body",
-        FORECAST_NO_OWN_MODEL,
+        "forecast-no-own-model",
+        FORECAST_THIN_HISTORY,
     ),
-    ("forecast-no-fi-prices", 0, "body", FORECAST_NO_OWN_MODEL),
+    (
+        "forecast-no-fi-prices",
+        0,
+        "forecast-no-own-model",
+        FORECAST_NO_FI_PRICES,
+    ),
     ("session-signup-full-flow", 4, "body", DEFAULT_TERMS_PRICE),
     ("session-signup-full-flow", 7, "body", DEFAULT_TERMS_PRICE),
     (
@@ -660,9 +670,16 @@ const INTENTIONAL: &[(&str, usize, &str, &str)] = &[
 /// The reason of each `forecast-source` entry.
 const FORECAST_SOURCE: &str = "the forecast is the external file of nordpool-predict-fi, so the estimate numbers differ and the body has no bands, which described the own model; owner decision of 2026-12-29, docs/adr/0012";
 
-/// The reason of the forecast entries where the TypeScript model had no or
-/// too little input data.
-const FORECAST_NO_OWN_MODEL: &str = "the external forecast does not use the stored grid data or the price history, so the body is a normal forecast where the TypeScript model was unavailable or degraded; owner decision of 2026-12-29, docs/adr/0012";
+/// The reasons of the `forecast-no-own-model` entries.
+const FORECAST_NO_FINGRID_DATA: &str = "the external forecast does not use the stored Fingrid data, so the body is the normal forecast of the seed window; the TypeScript model was unavailable without Fingrid data; owner decision of 2026-12-29, docs/adr/0012";
+const FORECAST_THIN_HISTORY: &str = "the external forecast does not use the price history, so the body is a normal forecast of the same window; the TypeScript model answered a degraded default estimate for 20 FI quarters; owner decision of 2026-12-29, docs/adr/0012";
+const FORECAST_NO_FI_PRICES: &str = "the external forecast does not use the price history, so the body is a normal forecast of the same window, which starts at the request instant; the TypeScript model answered a degraded default estimate without FI prices; owner decision of 2026-12-29, docs/adr/0012";
+
+/// The fields of a recorded forecast without Fingrid data.
+const RECORDED_NO_GRID_DATA: &str = r#""available":false,"degraded":true,"confidence":"low","reason":"No Fingrid grid data available for the forecast window","#;
+
+/// The fields of a recorded forecast with too little price history.
+const RECORDED_DEFAULT_ESTIMATE: &str = r#""available":true,"degraded":true,"confidence":"low","reason":"Insufficient price history to fit the model; using a default estimate","#;
 
 /// The forecast entry fields that hold estimate numbers. A `forecast-source`
 /// difference may change only these values and remove the bands.
@@ -908,6 +925,27 @@ fn without_bands(body: &str) -> Option<String> {
     Some(format!("{head}{tail}"))
 }
 
+/// The recorded body of a normal forecast for the window of `want`, a
+/// recording of a TypeScript model with too little data. An unavailable
+/// recording has no entries; its case has the user, the clock, and the FI
+/// prices of `forecast-success` step 0, so that recording has its window.
+fn recorded_normal_forecast(want: &str) -> Option<String> {
+    if want.contains(RECORDED_NO_GRID_DATA) {
+        return Some(read("bodies/forecast-success.0.json.body"));
+    }
+    let (head, tail) = want.split_once(RECORDED_DEFAULT_ESTIMATE)?;
+    Some(format!(
+        r#"{head}"available":true,"degraded":false,"confidence":"normal",{tail}"#
+    ))
+}
+
+/// Whether `got` is byte for byte the recorded forecast `want` after
+/// [`without_bands`] on `want` and [`mask_forecast_values`] on both.
+fn is_recorded_forecast(got: &str, want: &str) -> bool {
+    let want = without_bands(want).and_then(|want| mask_forecast_values(&want));
+    want.is_some() && mask_forecast_values(got) == want
+}
+
 /// Whether `got` and `want` are `OpenAPI` documents that differ by exactly
 /// the list `INTENTIONAL` of `contract.rs`.
 fn is_contract_document(got: &Value, want: &Value) -> bool {
@@ -922,8 +960,9 @@ fn is_contract_document(got: &Value, want: &Value) -> bool {
 /// The kind of a body difference: `key-order` for equal JSON values,
 /// `contract-document` for a contract document that differs from the
 /// recorded one by exactly the list of `contract.rs`, `forecast-source` for
-/// two forecast bodies that are byte for byte equal after [`without_bands`]
-/// on the recording and [`mask_forecast_values`], `tomorrow-unavailable` for exactly
+/// two forecast bodies that [`is_recorded_forecast`] accepts,
+/// `forecast-no-own-model` for the same check against
+/// [`recorded_normal_forecast`], `tomorrow-unavailable` for exactly
 /// [`UNPUBLISHED_TOMORROW`] where the recording is an available price list
 /// with prices, and `body` for any other difference.
 fn body_difference(got: &str, want: &str) -> &'static str {
@@ -940,13 +979,13 @@ fn body_difference(got: &str, want: &str) -> &'static str {
     let is_forecast = |value: &Option<Value>| {
         value.as_ref().and_then(|v| v.get("forecast")) == Some(&Value::Bool(true))
     };
-    if is_forecast(&mine)
-        && is_forecast(&theirs)
-        && let Some(want) = without_bands(want)
-        && let (Some(got), Some(want)) = (mask_forecast_values(got), mask_forecast_values(&want))
-        && got == want
-    {
-        return "forecast-source";
+    if is_forecast(&mine) && is_forecast(&theirs) {
+        if is_recorded_forecast(got, want) {
+            return "forecast-source";
+        }
+        if recorded_normal_forecast(want).is_some_and(|want| is_recorded_forecast(got, &want)) {
+            return "forecast-no-own-model";
+        }
     }
     if got == UNPUBLISHED_TOMORROW
         && let Some(theirs) = &theirs
@@ -1597,6 +1636,31 @@ fn forecast_source_rejects_a_difference_outside_the_estimate_numbers() {
     // A body that is not a forecast never gets the forecast kind.
     let plain = |v: &str| format!(r#"{{"estimatedSpotCentsKwh":{v}}}"#);
     assert_eq!(body_difference(&plain("2"), &plain("1")), "body");
+}
+
+#[test]
+fn forecast_no_own_model_accepts_only_a_normal_forecast_of_the_window() {
+    let normal = without_bands(&read("bodies/forecast-success.0.json.body")).unwrap();
+    let no_grid_data = format!(
+        r#"{{"forecast":true,"area":"FI",{RECORDED_NO_GRID_DATA}"generatedAt":"2026-10-24T09:07:30.000Z","unit":"c/kWh","resolutionMinutes":15,"entries":[]}}"#
+    );
+    let thin_history = read("bodies/forecast-thin-history-fallback.0.json.body");
+    let no_prices = read("bodies/forecast-no-fi-prices.0.json.body");
+    for want in [&no_grid_data, &thin_history] {
+        assert_eq!(body_difference(&normal, want), "forecast-no-own-model");
+        for got in [
+            "{}".to_owned(),
+            r#"{"forecast":true}"#.to_owned(),
+            normal.replace(r#""degraded":false"#, r#""degraded":true"#),
+            // Another window, or a missing entry field.
+            normal.replacen("2026-10-25T22:00:00.000Z", "2026-10-25T21:45:00.000Z", 1),
+            normal.replacen(r#""localEnd":"2026-10-26T00:15:00+02:00","#, "", 1),
+        ] {
+            assert_eq!(body_difference(&got, want), "body");
+        }
+    }
+    // The window without FI prices starts at the clock of the case.
+    assert_eq!(body_difference(&normal, &no_prices), "body");
 }
 
 /// The JSON pointers of the numbers in `value`.
